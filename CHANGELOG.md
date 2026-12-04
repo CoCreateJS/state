@@ -1,3 +1,18 @@
+# [3.0.0](https://github.com/CoCreateJS/state/compare/v2.0.2...v3.0.0) (2026-12-04)
+
+
+* feat!: use camelCase identity fields ([b0aa9a8](https://github.com/CoCreateJS/state/commit/b0aa9a84406a6fcad80bb726935913904af8cae4))
+
+
+### Bug Fixes
+
+* update @cocreate/crud dependency version and refactor localStorage usage ([db02701](https://github.com/CoCreateJS/state/commit/db027010eb8f5e43a0d54908c8e9d98082d444f3))
+
+
+### BREAKING CHANGES
+
+* Replace organization_id and user_id contracts with organizationId and userId.
+
 ## [2.0.2](https://github.com/CoCreateJS/state/compare/v2.0.1...v2.0.2) (2026-11-07)
 
 
