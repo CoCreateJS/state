@@ -37,7 +37,6 @@
   "main": "./src/index.js",
   "dependencies": {
     "@cocreate/actions": "^2.0.2",
-    "@cocreate/crud": "^2.0.4",
     "@cocreate/element-prototype": "^2.0.2",
     "@cocreate/observer": "^2.0.2"
   },
