@@ -1,16 +1,18 @@
 {
   "name": "@cocreate/state",
   "version": "3.0.0",
-  "description": "Data attributes which can be used for components in CoCreate framework combined as a group of attributes that dynamically change attributes & fetch custom data.",
+  "description": "Declarative browser state persistence and UI updates: store selected element values under keys, then apply them to matching elements' attributes, values, classes, or methods.",
   "keywords": [
+    "javascript",
+    "browser",
     "state",
-    "low-code",
-    "realtime",
-    "realtime-framework",
-    "collaboration",
-    "shared-editing",
-    "html5-framework",
-    "javascript-framework"
+    "state-management",
+    "state-persistence",
+    "data-binding",
+    "html",
+    "declarative",
+    "session-storage",
+    "cocreatejs"
   ],
   "publishConfig": {
     "access": "public"
