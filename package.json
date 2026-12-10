@@ -38,11 +38,11 @@
   },
   "main": "./src/index.js",
   "dependencies": {
-    "@cocreate/actions": "^3.0.0",
-    "@cocreate/element-prototype": "^3.0.0",
-    "@cocreate/observer": "^3.0.0"
+    "@cocreate/actions": "^3.0.1",
+    "@cocreate/element-prototype": "^3.0.1",
+    "@cocreate/observer": "^3.0.1"
   },
   "devDependencies": {
-    "@cocreate/webpack": "^3.0.0"
+    "@cocreate/webpack": "^3.0.1"
   }
 }
