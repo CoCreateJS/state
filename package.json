@@ -1,6 +1,6 @@
 {
   "name": "@cocreate/state",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "Declarative browser state persistence and UI updates: store selected element values under keys, then apply them to matching elements' attributes, values, classes, or methods.",
   "keywords": [
     "javascript",
