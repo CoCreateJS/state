@@ -1,3 +1,10 @@
+## [3.0.1](https://github.com/CoCreateJS/state/compare/v3.0.0...v3.0.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* update dependencies and release automation ([6e2f8ad](https://github.com/CoCreateJS/state/commit/6e2f8ad099ffb40214daf1ca1d2b9ec75dde96d5))
+
 # [3.0.0](https://github.com/CoCreateJS/state/compare/v2.0.2...v3.0.0) (2026-12-04)
 
 
