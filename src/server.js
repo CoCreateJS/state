@@ -19,7 +19,7 @@
 import Http from 'node:http';
 import Https from 'node:https';
 import { exec } from 'node:child_process';
-import { dotNotationToObject, serverQuery } from '@cocreate/utils';
+import { dotNotationToObject } from '@cocreate/utils';
 const matchesDestination = (target, id) => target === undefined ||
     (id != null && (Array.isArray(target) ? target : [target]).some(value =>
         (typeof value === 'string' || typeof value === 'number') && String(value) === String(id)));
@@ -331,7 +331,7 @@ export async function save(overrideStatus) {
         const current = await server.db.execute({
             execute: 'db.object.read',
             array: 'servers',
-            filter: { query: serverQuery(server.id), limit: 1 },
+            filter: { query: { uuid: server.id }, limit: 1 },
             organizationId: server.organizationId,
             host: server.host
         });
