@@ -796,6 +796,29 @@ export async function init(serverInstance) {
     server = serverInstance;
 
     await loadStateConfig();
+
+    if (server.isPrimary) {
+        const response = await server.db.execute({
+            execute: 'db.object.read',
+            array: 'servers',
+            filter: { query: { uuid: server.id }, limit: 1 },
+            organizationId: server.organizationId,
+            host: server.host
+        });
+        if (!response || response.success === false ||
+            (Array.isArray(response.error) ? response.error.length : response.error) ||
+            !Array.isArray(response.object)) {
+            throw new Error('Unable to read the saved server deployment.');
+        }
+        const initialWorkerStates = server.workers.initialState(response.object[0]);
+        const workerResponse = await server.db.execute(getServerObject(initialWorkerStates));
+        if (workerResponse?.error?.length || (workerResponse?.error && !Array.isArray(workerResponse.error)))
+            console.warn('[@cocreate/state] Could not update the worker profile:', workerResponse.error);
+    }
+
+    server.on('server.ready', async () => {
+        await save('running');
+    });
     setupSignalHandlers();
 
     if (server.isWorker) {
