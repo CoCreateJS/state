@@ -154,6 +154,13 @@ function configuredPolicies(policies) {
         rule.on >= 0 && rule.on <= 100 && rule.off >= 0 && rule.off < rule.on);
 }
 
+// Explicit role configuration is fixed; an unspecified role is managed dynamically.
+function configuredRole(name) {
+    const value = server?.[name] ?? server?.config?.get?.(name);
+    if (value == null) return undefined;
+    return value === true || value === 'true';
+}
+
 async function applyTelemetryState(data = {}) {
     if (stateConfig.enabled === false || stateConfig.enabled === 'false' ||
         !server?.state || server.state.isShuttingDown) return;
@@ -175,7 +182,7 @@ async function applyTelemetryState(data = {}) {
     }
 
     const proxyPolicies = configuredPolicies(stateConfig.proxy);
-    if (server.isDNS !== false) {
+    if (configuredRole('isDNS') === undefined) {
         const dnsPolicies = configuredPolicies(stateConfig.dns);
         const dnsOn = dnsPolicies.some(rule => {
             const value = telemetryMetric(data, rule.metric).max;
@@ -189,7 +196,7 @@ async function applyTelemetryState(data = {}) {
         else if (server.state.isDNS && dnsOff) await server.state.execute({ execute: 'state.dns', value: false });
     }
 
-    if (server.isProxy !== false) {
+    if (configuredRole('isProxy') === undefined) {
         const proxyOn = proxyPolicies.some(rule => {
             const value = telemetryMetric(data, rule.metric).max;
             return Number.isFinite(value) && value >= rule.on;
@@ -343,11 +350,11 @@ export async function save(overrideStatus) {
             ip: server.ip,
             host: server.host,
             // Keep configured capability flags separate from dynamic State.
-            ...(server.isDNS !== undefined && { isDNS: server.isDNS }),
-            ...(server.isProxy !== undefined && { isProxy: server.isProxy }),
+            ...(configuredRole('isDNS') !== undefined && { isDNS: configuredRole('isDNS') }),
+            ...(configuredRole('isProxy') !== undefined && { isProxy: configuredRole('isProxy') }),
             state: {
-                isDNS: Boolean(server.state?.isDNS),
-                isProxy: Boolean(server.state?.isProxy)
+                isDNS: configuredRole('isDNS') ?? Boolean(server.state?.isDNS),
+                isProxy: configuredRole('isProxy') ?? Boolean(server.state?.isProxy)
             },
             status: (server.state?.status || 'RUNNING').toLowerCase(), // OS level status: 'running', 'rebooting', 'stopped'
             totalWorkers: server.workers.size,
@@ -539,7 +546,7 @@ export async function proxy(value = true, internalCall = false) {
     const isProxy = typeof value === 'boolean'
         ? value
         : Boolean(value && value.value !== undefined ? value.value : true);
-    if (isProxy && server?.isProxy === false) return;
+    if (configuredRole('isProxy') !== undefined && configuredRole('isProxy') !== isProxy) return;
     if (!server?.state || server.state.isProxy === isProxy) return;
     server.state.isProxy = isProxy;
     await save();
@@ -550,7 +557,7 @@ export async function dns(value = true, internalCall = false) {
     const isDNS = typeof value === 'boolean'
         ? value
         : Boolean(value && value.value !== undefined ? value.value : true);
-    if (isDNS && server?.isDNS === false) return;
+    if (configuredRole('isDNS') !== undefined && configuredRole('isDNS') !== isDNS) return;
     if (!server?.state || server.state.isDNS === isDNS) return;
     server.state.isDNS = isDNS;
     await save();
@@ -814,8 +821,8 @@ export async function init(serverInstance) {
         isShedding: false,
         isDraining: false,
         isShuttingDown: false,
-        isDNS: false,
-        isProxy: false,
+        isDNS: configuredRole('isDNS') ?? false,
+        isProxy: configuredRole('isProxy') ?? false,
         sheddingOrgs: new Set(),
         execute: executeState,
         workersReady: handleWorkersReady,
