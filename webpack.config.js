@@ -1,16 +1,16 @@
-const path = require("path");
-const MiniCssExtractPlugin = require("mini-css-extract-plugin");
-const { EsbuildPlugin } = require("esbuild-loader");
-const { FileUploader } = require("@cocreate/webpack");
+import path from "node:path";
+import MiniCssExtractPlugin from "mini-css-extract-plugin";
+import { EsbuildPlugin } from "esbuild-loader";
+import { FileUploader } from "@cocreate/webpack";
 
-module.exports = async (env, argv) => {
+export default async (env, argv) => {
 	const isProduction = argv && argv.mode === "production";
 	const config = {
 		entry: {
 			"CoCreate-state": "./src/client.js"
 		},
 		output: {
-			path: path.resolve(__dirname, "dist"),
+			path: path.resolve(import.meta.dirname, "dist"),
 			filename: isProduction ? "[name].min.js" : "[name].js",
 			libraryExport: "default",
 			library: ["CoCreate", "state"],

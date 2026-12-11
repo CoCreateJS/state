@@ -18,9 +18,9 @@
     "access": "public"
   },
   "scripts": {
-    "start": "webpack --config webpack.config.cjs",
-    "build": "webpack --mode=production --config webpack.config.cjs",
-    "dev": "webpack --config webpack.config.cjs --watch"
+    "start": "webpack --config webpack.config.js",
+    "build": "webpack --mode=production --config webpack.config.js",
+    "dev": "webpack --config webpack.config.js --watch"
   },
   "repository": {
     "type": "git",
