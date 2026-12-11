@@ -1,7 +1,7 @@
 {
   "name": "@cocreate/state",
   "version": "3.0.2",
-  "description": "Declarative browser state persistence and UI updates: store selected element values under keys, then apply them to matching elements' attributes, values, classes, or methods.",
+  "description": "Declarative browser state management and server operational state, including worker lifecycle, cordon, drain and shutdown.",
   "keywords": [
     "javascript",
     "browser",
@@ -18,9 +18,9 @@
     "access": "public"
   },
   "scripts": {
-    "start": "webpack --config webpack.config.js",
-    "build": "webpack --mode=production --config webpack.config.js",
-    "dev": "webpack --config webpack.config.js --watch"
+    "start": "webpack --config webpack.config.cjs",
+    "build": "webpack --mode=production --config webpack.config.cjs",
+    "dev": "webpack --config webpack.config.cjs --watch"
   },
   "repository": {
     "type": "git",
@@ -36,13 +36,16 @@
     "type": "GitHub Sponsors ❤",
     "url": "https://github.com/sponsors/CoCreateJS"
   },
-  "main": "./src/index.js",
+  "main": "./src/server.js",
   "dependencies": {
     "@cocreate/actions": "^3.0.1",
     "@cocreate/element-prototype": "^3.0.1",
-    "@cocreate/observer": "^3.0.1"
+    "@cocreate/observer": "^3.0.1",
+    "@cocreate/utils": "^3.1.0"
   },
   "devDependencies": {
     "@cocreate/webpack": "^3.0.1"
-  }
+  },
+  "type": "module",
+  "browser": "./src/client.js"
 }

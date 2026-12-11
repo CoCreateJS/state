@@ -7,7 +7,7 @@ module.exports = async (env, argv) => {
 	const isProduction = argv && argv.mode === "production";
 	const config = {
 		entry: {
-			"CoCreate-state": "./src/index.js"
+			"CoCreate-state": "./src/client.js"
 		},
 		output: {
 			path: path.resolve(__dirname, "dist"),

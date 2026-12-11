@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../src/index.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../src/client.js'), 'utf8');
 
 function setup() {
     let stored = JSON.stringify({ 'offcanvas-app-form': { array: 'apps', object: 'previous' } });
