@@ -34,11 +34,12 @@ function closeFallbackServers() {
     fallbackServers.clear();
 }
 
-let stateConfig = {
+const defaults = {
     shutdownTimeoutMs: 15000,
     shutdownHandlersTimeoutMs: 10000,
     enabled: true
 };
+let stateConfig = { ...defaults };
 
 /** Give process-owned services a bounded cleanup window before this process exits. */
 export function runShutdownHandlers(reason) {
@@ -114,23 +115,19 @@ export function shutdownWorker(reason) {
 
 /**
  * Loads state configuration using the server Config API and queries database overrides
- * for 'state' or 'stateManager' configurations.
+ * for 'state' configuration.
  * 
  * @returns {Promise<Object>} Resolved state configuration object
  */
-export async function loadStateConfig() {
-    const sysConfig = await server.config.get('stateManager') || await server.config.get('state');
+async function loadStateConfig() {
+    const sysConfig = server.config.get('state');
 
     let dbConfig = null;
     if (server && server.organizationId) {
         dbConfig = await server.config.query('state');
     }
 
-    const resolved = {
-        shutdownTimeoutMs: 15000,
-        shutdownHandlersTimeoutMs: 10000,
-        enabled: true
-    };
+    const resolved = { ...defaults };
     if (sysConfig) dotNotationToObject(sysConfig, resolved);
     if (dbConfig) dotNotationToObject(dbConfig, resolved);
     for (const key of Object.keys(stateConfig)) delete stateConfig[key];
@@ -810,7 +807,6 @@ export async function init(serverInstance) {
     }
 
     return {
-        loadStateConfig,
         config: stateConfig,
         status: 'RUNNING',
         isCordon: false,
