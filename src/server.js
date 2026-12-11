@@ -432,13 +432,7 @@ export async function cordon(value = true, internalCall = false) {
         server.state.isCordon = isCordon;
     }
 
-    if (server.isWorker) {
-        if (isCordon) {
-            await server.closeEdgeListeners();
-        } else {
-            await server.restoreEdgeListeners();
-        }
-    }
+    await server.emit('state.cordon', { value: isCordon, await: true });
     if (server.isPrimary) evaluatePrimaryFallback();
 
     if (!internalCall) {
@@ -533,6 +527,8 @@ export async function drain(value = true, internalCall = false) {
     }
 
 
+    await server.emit('state.drain', { value: isDraining, await: true });
+
     if (!internalCall) {
         await save();
     }
@@ -549,7 +545,8 @@ export async function proxy(value = true, internalCall = false) {
     if (configuredRole('isProxy') !== undefined && configuredRole('isProxy') !== isProxy) return;
     if (!server?.state || server.state.isProxy === isProxy) return;
     server.state.isProxy = isProxy;
-    await save();
+    await server.emit('state.proxy', { value: isProxy, await: true });
+    if (!internalCall) await save();
 }
 
 /** Marks this node as DNS-only for routing, while preserving configured intent. */
@@ -560,7 +557,8 @@ export async function dns(value = true, internalCall = false) {
     if (configuredRole('isDNS') !== undefined && configuredRole('isDNS') !== isDNS) return;
     if (!server?.state || server.state.isDNS === isDNS) return;
     server.state.isDNS = isDNS;
-    await save();
+    await server.emit('state.dns', { value: isDNS, await: true });
+    if (!internalCall) await save();
 }
 
 /**
