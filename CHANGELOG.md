@@ -1,3 +1,15 @@
+# [3.1.0](https://github.com/CoCreateJS/state/compare/v3.0.2...v3.1.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* separate fixed service roles from telemetry-managed state ([4dfd351](https://github.com/CoCreateJS/state/commit/4dfd3515c99e705f4c85de221330269e7f92c189))
+
+
+### Features
+
+* split client and server state implementations ([278d3d8](https://github.com/CoCreateJS/state/commit/278d3d8b6320ef61a1f36ddc0cf646285fbef02e))
+
 ## [3.0.2](https://github.com/CoCreateJS/state/compare/v3.0.1...v3.0.2) (2026-12-10)
 
 
