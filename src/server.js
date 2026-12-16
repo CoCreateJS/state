@@ -347,6 +347,7 @@ export async function save(overrideStatus) {
             ip: server.ip,
             host: server.host,
             ports: server.ports,
+            clusterId: server.clusterId,
             // Keep configured capability flags separate from dynamic State.
             ...(configuredRole('isDNS') !== undefined && { isDNS: configuredRole('isDNS') }),
             ...(configuredRole('isProxy') !== undefined && { isProxy: configuredRole('isProxy') }),
