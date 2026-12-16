@@ -346,6 +346,7 @@ export async function save(overrideStatus) {
         const payloadData = {
             ip: server.ip,
             host: server.host,
+            ports: server.ports,
             // Keep configured capability flags separate from dynamic State.
             ...(configuredRole('isDNS') !== undefined && { isDNS: configuredRole('isDNS') }),
             ...(configuredRole('isProxy') !== undefined && { isProxy: configuredRole('isProxy') }),
