@@ -6,7 +6,6 @@ export default {
         {
             "array": "files",
             "object": {
-                "_id": "602069863c260207bf49cab2",
                 "name": "index.html",
                 "path": "/docs/state",
                 "pathname": "/docs/state/index.html",
