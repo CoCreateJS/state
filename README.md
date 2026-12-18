@@ -200,7 +200,7 @@ When either value is used, the module calls `history.back()` or `history.forward
 
 ### Actions integration
 
-The module registers a `state` action with `@cocreate/actions`. Action chains can therefore invoke state persistence and wait for the `stateEnd` completion event:
+The module registers a `state` action with the `actions` export from `@cocreate/elements`. Action chains can therefore invoke state persistence and wait for the `stateEnd` completion event:
 
 ```html
 <button

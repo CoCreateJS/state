@@ -1,6 +1,6 @@
 import "@cocreate/elements";
 import Observer from "@cocreate/observer";
-import Action from "@cocreate/actions";
+import { actions as Action } from "@cocreate/elements";
 import { uid } from "@cocreate/utils";
 
 const { localStorage, sessionStorage } = globalThis;
