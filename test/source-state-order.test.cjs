@@ -58,8 +58,8 @@ for (const evaluated of [false, true]) {
     test(`new conversation reset accepts ${evaluated ? 'an AST-evaluated object' : 'JSON text'}`, async () => {
         const { apply, warnings, updates, getState } = setup();
         const state = {
-            'ai-conversation-messages': { 'filter-query-value': '', array: '', $renderValue: { object: [] } },
-            'ai-queue-conversation-filter': { 'filter-query-value': '' },
+            'ai-conversation-messages': { 'filter-value': '', array: '', $renderValue: { object: [] } },
+            'ai-queue-conversation-filter': { 'filter-value': '' },
             aiChat: { 'conversation-id': '' },
             'ai-chat-conversation-id': { value: '' },
             'ai-chat-model': { value: 'openai:gpt-5.4-nano', array: 'ai-conversations', object: '', realtime: 'false' }
