@@ -12,7 +12,8 @@ const read = storage => {
 };
 
 const { sessionStorage, localStorage } = window;
-const getStorage = element => element.hasAttribute("state-localstorage") || element.hasAttribute("state-onstoragechange")
+const getStorage = element => (element.hasAttribute("state-localstorage") && element.getAttribute("state-localstorage") !== "false") ||
+    (element.hasAttribute("state-onstoragechange") && element.getAttribute("state-onstoragechange") !== "false")
     ? localStorage : sessionStorage;
 const history = window.history;
 const listeners = new WeakMap();
@@ -38,22 +39,21 @@ async function sync() {
 async function restore(elements, changed, storage) {
     const destinations = new Map();
     for (const area of [sessionStorage, localStorage]) {
-        if (storage && area !== storage) continue;
         for (const [key, data] of Object.entries(read(area))) {
             if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
             for (const element of resolve(key)) {
-                if (!eligible(element) || getStorage(element) !== area) continue;
+                if (!eligible(element)) continue;
                 let entry = destinations.get(element);
                 if (!entry) destinations.set(element, entry = { data: Object.create(null), changed: false });
                 Object.assign(entry.data, data);
-                if (!changed || changed.has(key)) entry.changed = true;
+                if (!changed || ((!storage || area === storage) && changed.has(key))) entry.changed = true;
             }
         }
     }
     for (const element of originals.keys())
         if (!element.isConnected) originals.delete(element);
     for (const element of elements || new Set([...destinations.keys(), ...originals.keys()])) {
-        if (!eligible(element) || (storage && getStorage(element) !== storage)) continue;
+        if (!eligible(element)) continue;
         const entry = destinations.get(element);
         const data = entry?.data || {};
         let previous = originals.get(element);
