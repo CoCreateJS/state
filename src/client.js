@@ -18,7 +18,8 @@ const getStorage = element => (element.hasAttribute("state-localstorage") && ele
 const history = window.history;
 const listeners = new WeakMap();
 const pending = new Set();
-const originals = new Map();
+const originals = new WeakMap();
+const active = new Set();
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
 let initialized = false;
 const resolve = key => key.startsWith("$document")
@@ -50,9 +51,9 @@ async function restore(elements, changed, storage) {
             }
         }
     }
-    for (const element of originals.keys())
-        if (!element.isConnected) originals.delete(element);
-    for (const element of elements || new Set([...destinations.keys(), ...originals.keys()])) {
+    for (const element of active)
+        if (!element.isConnected) active.delete(element);
+    for (const element of elements || new Set([...destinations.keys(), ...active])) {
         if (!eligible(element)) continue;
         const entry = destinations.get(element);
         const data = entry?.data || {};
@@ -60,13 +61,17 @@ async function restore(elements, changed, storage) {
         if (changed && !entry?.changed && !previous) continue;
         if (!previous && !Object.keys(data).length) continue;
         if (!previous) originals.set(element, previous = new Map());
+        active.add(element);
         for (const [key, value] of previous) {
             if (Object.hasOwn(data, key)) continue;
             if (value === null) element.removeAttribute(key);
             else element.setAttribute(key, value);
             previous.delete(key);
         }
-        if (!previous.size && !Object.keys(data).length) originals.delete(element);
+        if (!previous.size && !Object.keys(data).length) {
+            originals.delete(element);
+            active.delete(element);
+        }
         if (changed && !entry?.changed) continue;
         for (const key of Object.keys(data))
             if (!key.startsWith("$") && !previous.has(key))
@@ -186,7 +191,11 @@ async function init() {
         types: ["addedNodes", "removedNodes"],
         callback: ({ target, type }) => {
             if (type === "addedNodes") initializeElement(target);
-            else if (!target.isConnected) originals.delete(target);
+            else if (!target.isConnected) {
+                active.delete(target);
+                for (const element of active)
+                    if (!element.isConnected) active.delete(element);
+            }
         }
     });
     Observer.init({
