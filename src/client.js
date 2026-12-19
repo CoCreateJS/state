@@ -140,16 +140,18 @@ function discover(source) {
         listeners.delete(source);
     }
     if (source.closest("[template]")) return;
-    const actionSource = source.attributes.getNamedItem("actions")?.value || "";
-    if (/(?:^|,)\s*state(?=\s*(?:[.,(]|$))/.test(actionSource)) return;
     if (!source.hasAttribute("state") && !source.hasAttribute("state-key") &&
         !Array.from(source.attributes).some(attribute => attribute.name.startsWith("state."))) return;
     const controller = new AbortController();
     listeners.set(source, controller);
     for (const event of ids(source.getAttribute("state-on") || "click"))
-        source.addEventListener(event, () => activate(source).then(() => {
-            source.dispatchEvent(new window.CustomEvent("stateEnd"));
-        }).catch(console.error), { signal: controller.signal });
+        source.addEventListener(event, invocation => {
+            const actionSource = invocation.target.closest?.("[actions]")?.attributes.getNamedItem("actions")?.value || "";
+            if (event === "click" && /(?:^|,)\s*state(?=\s*(?:[.,(]|$))/.test(actionSource)) return;
+            activate(source).then(() => {
+                source.dispatchEvent(new window.CustomEvent("stateEnd"));
+            }).catch(console.error);
+        }, { signal: controller.signal });
 }
 function initializeElement(element) {
     if (!element.isConnected) return;
