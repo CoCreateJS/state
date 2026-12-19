@@ -144,15 +144,20 @@ async function pop(event) {
     void sync().catch(console.error);
     await restore(undefined, undefined, sessionStorage);
 }
+function hasDeclaration(source) {
+    if (source.hasAttribute("state") || source.hasAttribute("state-key")) return true;
+    const attributes = source.attributes;
+    for (let i = 0; i < attributes.length; i++)
+        if (attributes[i].name.startsWith("state.")) return true;
+    return false;
+}
 function discover(source) {
     const previous = listeners.get(source);
     if (previous) {
         previous.abort();
         listeners.delete(source);
     }
-    if (source.closest("[template]")) return;
-    if (!source.hasAttribute("state") && !source.hasAttribute("state-key") &&
-        !Array.from(source.attributes).some(attribute => attribute.name.startsWith("state."))) return;
+    if (!hasDeclaration(source) || source.closest("[template]")) return;
     const controller = new AbortController();
     listeners.set(source, controller);
     for (const event of ids(source.getAttribute("state-on") || "click"))
@@ -180,7 +185,8 @@ function checkQueries() {
 }
 function initializeElement(element) {
     if (!element.isConnected) return;
-    discover(element);
+    if (element.hasAttributes() || listeners.has(element)) discover(element);
+    if (!element.id && !queryMembers.size && !originals.has(element)) return;
     if (pending.size === 0) queueMicrotask(() => {
         const elements = [...pending];
         pending.clear();
@@ -205,7 +211,11 @@ async function init() {
     document.addEventListener?.("visibilitychange", syncVisible);
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
     window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync().catch(console.error); });
-    for (const source of document.querySelectorAll("*")) discover(source);
+    const sources = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
+    while (sources.nextNode()) {
+        const source = sources.currentNode;
+        if (source.hasAttributes()) discover(source);
+    }
     Observer.init({
         name: "CoCreateState",
         types: ["addedNodes", "removedNodes"],
