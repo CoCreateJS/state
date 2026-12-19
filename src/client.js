@@ -17,7 +17,7 @@ const getStorage = element => element.hasAttribute("state-localstorage") || elem
 const history = window.history;
 const listeners = new WeakMap();
 const pending = new Set();
-const originals = new WeakMap();
+const originals = new Map();
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
 let initialized = false;
 const resolve = key => key.startsWith("$document")
@@ -50,7 +50,9 @@ async function restore(elements, changed, storage) {
             }
         }
     }
-    for (const element of elements || document.querySelectorAll("*")) {
+    for (const element of originals.keys())
+        if (!element.isConnected) originals.delete(element);
+    for (const element of elements || new Set([...destinations.keys(), ...originals.keys()])) {
         if (!eligible(element) || (storage && getStorage(element) !== storage)) continue;
         const entry = destinations.get(element);
         const data = entry?.data || {};
@@ -64,6 +66,7 @@ async function restore(elements, changed, storage) {
             else element.setAttribute(key, value);
             previous.delete(key);
         }
+        if (!previous.size && !Object.keys(data).length) originals.delete(element);
         if (changed && !entry?.changed) continue;
         for (const key of Object.keys(data))
             if (!key.startsWith("$") && !previous.has(key))
@@ -103,11 +106,9 @@ async function activate(source) {
     const navigation = [data.href, data.src].find(value => value === "$back" || value === "$forward");
     if (navigation === "$back" || navigation === "$forward") {
         history[navigation.slice(1)]();
-        source.dispatchEvent(new window.CustomEvent("stateEnd"));
         return;
     }
     if (!Object.keys(data).length) {
-        source.dispatchEvent(new window.CustomEvent("stateEnd"));
         return;
     }
     const updates = Object.create(null);
@@ -124,7 +125,6 @@ async function activate(source) {
     }
     if (Object.keys(updates).length)
         await setState(updates, { title: source.getAttribute("state-title") || document.title, replace: true, storage: getStorage(source) });
-    source.dispatchEvent(new window.CustomEvent("stateEnd"));
 }
 async function pop(event) {
     if (!event.state) return;
@@ -139,13 +139,17 @@ function discover(source) {
         previous.abort();
         listeners.delete(source);
     }
-    if (source.closest("[template]") || source.closest('[actions*="state"]')) return;
+    if (source.closest("[template]")) return;
+    const actionSource = source.attributes.getNamedItem("actions")?.value || "";
+    if (/(?:^|,)\s*state(?=\s*(?:[.,(]|$))/.test(actionSource)) return;
     if (!source.hasAttribute("state") && !source.hasAttribute("state-key") &&
         !Array.from(source.attributes).some(attribute => attribute.name.startsWith("state."))) return;
     const controller = new AbortController();
     listeners.set(source, controller);
     for (const event of ids(source.getAttribute("state-on") || "click"))
-        source.addEventListener(event, () => activate(source).catch(console.error), { signal: controller.signal });
+        source.addEventListener(event, () => activate(source).then(() => {
+            source.dispatchEvent(new window.CustomEvent("stateEnd"));
+        }).catch(console.error), { signal: controller.signal });
 }
 function initializeElement(element) {
     if (!element.isConnected) return;
@@ -177,8 +181,11 @@ async function init() {
     for (const source of document.querySelectorAll("*")) discover(source);
     Observer.init({
         name: "CoCreateState",
-        types: ["addedNodes"],
-        callback: ({ target }) => initializeElement(target)
+        types: ["addedNodes", "removedNodes"],
+        callback: ({ target, type }) => {
+            if (type === "addedNodes") initializeElement(target);
+            else if (!target.isConnected) originals.delete(target);
+        }
     });
     Observer.init({
         name: "CoCreateStateDeclarations",
@@ -193,7 +200,10 @@ async function init() {
     actions.init({
         name: "state",
         endEvent: "stateEnd",
-        callback: action => activate(action.element)
+        callback: async ({ element, end }) => {
+            await activate(element);
+            end();
+        }
     });
     await restore();
     syncVisible();
