@@ -1,4 +1,5 @@
-import "@cocreate/elements";
+import { actions } from "@cocreate/elements";
+import Observer from "@cocreate/observer";
 import { getData, setData, queryElements } from "@cocreate/utils/browser";
 
 const ids = value => typeof value === "string" ? [...new Set(value.split(",").map(id => id.trim()).filter(Boolean))] : [];
@@ -14,12 +15,11 @@ const { sessionStorage, localStorage } = window;
 const getStorage = element => element.hasAttribute("state-localstorage") || element.hasAttribute("state-onstoragechange")
     ? localStorage : sessionStorage;
 const history = window.history;
-const controller = new AbortController();
-const options = { signal: controller.signal };
-const listeners = new WeakSet();
+const listeners = new WeakMap();
+const pending = new Set();
 const originals = new WeakMap();
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
-let observer, initialized = false;
+let initialized = false;
 const resolve = key => key.startsWith("$document")
     ? queryElements({ element: document, selector: key })
     : [document.getElementById(key)].filter(Boolean);
@@ -103,7 +103,10 @@ async function activate(source) {
         source.dispatchEvent(new window.CustomEvent("stateEnd"));
         return;
     }
-    if (!Object.keys(data).length) return;
+    if (!Object.keys(data).length) {
+        source.dispatchEvent(new window.CustomEvent("stateEnd"));
+        return;
+    }
     const updates = Object.create(null);
     if (source.hasAttribute("state-controls")) {
         for (const key of ids(source.getAttribute("state-controls")))
@@ -128,49 +131,68 @@ async function pop(event) {
     void sync();
     await restore();
 }
-function listen(source) {
-    if (listeners.has(source) || source.closest?.("[template]")) return;
-    listeners.add(source);
-    for (const event of ids(source.getAttribute("state-on") || "click"))
-        source.addEventListener(event, () => activate(source).catch(console.error), options);
-}
 function discover(source) {
-    if (source.hasAttribute?.("state") || source.hasAttribute?.("state-key") ||
-        Array.from(source.attributes || []).some(attribute => attribute.name.startsWith("state.")))
-        listen(source);
+    const previous = listeners.get(source);
+    if (previous) {
+        previous.abort();
+        listeners.delete(source);
+    }
+    if (source.closest("[template]") || source.closest('[actions*="state"]')) return;
+    if (!source.hasAttribute("state") && !source.hasAttribute("state-key") &&
+        !Array.from(source.attributes).some(attribute => attribute.name.startsWith("state."))) return;
+    const controller = new AbortController();
+    listeners.set(source, controller);
+    for (const event of ids(source.getAttribute("state-on") || "click"))
+        source.addEventListener(event, () => activate(source).catch(console.error), { signal: controller.signal });
+}
+function initializeElement(element) {
+    if (!element.isConnected) return;
+    discover(element);
+    if (pending.size === 0) queueMicrotask(() => {
+        const elements = [...pending];
+        pending.clear();
+        restore(elements).catch(console.error);
+    });
+    pending.add(element);
 }
 async function init() {
     if (initialized) return;
     initialized = true;
     if (!history.state?.sessionState) history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
-    window.addEventListener("popstate", event => pop(event).catch(console.error), options);
+    window.addEventListener("popstate", event => pop(event).catch(console.error));
     window.addEventListener("storage", event => {
         if (event.storageArea === localStorage && (event.key === "state" || event.key === null))
             restore(document.querySelectorAll('[state-onstoragechange]:not([state-onstoragechange="false"])'), undefined, localStorage).catch(console.error);
-    }, options);
+    });
     const syncVisible = () => {
         if (document.visibilityState !== "hidden") void sync().catch(console.error);
     };
-    window.addEventListener("pageshow", syncVisible, options);
-    window.addEventListener("focus", syncVisible, options);
-    document.addEventListener?.("visibilitychange", syncVisible, options);
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error), options);
-    window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync(); }, options);
+    window.addEventListener("pageshow", syncVisible);
+    window.addEventListener("focus", syncVisible);
+    document.addEventListener?.("visibilitychange", syncVisible);
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
+    window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync(); });
     for (const source of document.querySelectorAll("*")) discover(source);
-    if (window.MutationObserver && document.documentElement) {
-        observer = new window.MutationObserver(records => {
-            const added = new Set();
-            for (const record of records)
-                for (const node of record.addedNodes) {
-                    if (node.nodeType !== 1 || !node.isConnected) continue;
-                    added.add(node);
-                    for (const child of node.querySelectorAll("*")) added.add(child);
-                }
-            for (const element of added) discover(element);
-            if (added.size) restore(added).catch(console.error);
-        });
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-    }
+    Observer.init({
+        name: "CoCreateState",
+        types: ["addedNodes"],
+        callback: ({ target }) => initializeElement(target)
+    });
+    Observer.init({
+        name: "CoCreateStateDeclarations",
+        types: ["attributes"],
+        callback: ({ target, attributeName }) => {
+            if (attributeName === "state" || attributeName === "state-key" ||
+                attributeName === "state-on" || attributeName === "actions" ||
+                attributeName.startsWith("state.")) discover(target);
+            if (attributeName === "id") initializeElement(target);
+        }
+    });
+    actions.init({
+        name: "state",
+        endEvent: "stateEnd",
+        callback: action => activate(action.element)
+    });
     await restore();
     syncVisible();
 }
