@@ -169,30 +169,28 @@ function discover(source) {
             }).catch(console.error);
         }, { signal: controller.signal });
 }
-function checkQueries() {
-    if (!queryMembers.size || queryPending) return;
+function scheduleRestore(element) {
+    if (element) pending.add(element);
+    if (queryPending || (!pending.size && !queryMembers.size)) return;
     queryPending = true;
     queueMicrotask(() => {
         queryPending = false;
+        const elements = [...pending];
+        pending.clear();
         for (const [key, previous] of queryMembers) {
-            const current = new Set(resolve(key));
-            if (current.size !== previous.size || [...current].some(element => !previous.has(element))) {
+            const current = resolve(key);
+            if (current.length !== previous.size || current.some(element => !previous.has(element))) {
                 restore().catch(console.error);
-                break;
+                return;
             }
         }
+        if (elements.length) restore(elements).catch(console.error);
     });
 }
 function initializeElement(element) {
     if (!element.isConnected) return;
     if (element.hasAttributes() || listeners.has(element)) discover(element);
-    if (!element.id && !queryMembers.size && !originals.has(element)) return;
-    if (pending.size === 0) queueMicrotask(() => {
-        const elements = [...pending];
-        pending.clear();
-        restore(elements).catch(console.error);
-    });
-    pending.add(element);
+    if (element.id || originals.has(element)) scheduleRestore(element);
 }
 async function init() {
     if (initialized) return;
@@ -220,13 +218,9 @@ async function init() {
         name: "CoCreateState",
         types: ["addedNodes", "removedNodes"],
         callback: ({ target, type }) => {
-            checkQueries();
             if (type === "addedNodes") initializeElement(target);
-            else if (!target.isConnected) {
-                active.delete(target);
-                for (const element of active)
-                    if (!element.isConnected) active.delete(element);
-            }
+            else if (!target.isConnected) active.delete(target);
+            scheduleRestore();
         }
     });
     Observer.init({
@@ -234,10 +228,10 @@ async function init() {
         types: ["attributes"],
         callback: ({ target, attributeName }) => {
             if (attributeName === "state" || attributeName === "state-key" ||
-                attributeName === "state-on" || attributeName === "actions" ||
+                attributeName === "state-on" ||
                 attributeName.startsWith("state.")) discover(target);
-            checkQueries();
-            if (attributeName === "id") initializeElement(target);
+            if (attributeName === "id") scheduleRestore(target);
+            else scheduleRestore();
         }
     });
     actions.init({
