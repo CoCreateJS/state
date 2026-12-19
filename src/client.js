@@ -64,23 +64,28 @@ async function restore(elements = readers(), changed, storage) {
         if (Object.keys(data).length) await setData({ elements: [element], data });
     }
 }
-async function write(updates, { title = document.title, replace = false, storage = sessionStorage } = {}) {
+async function setState(updates, { title = document.title, replace = false, storage, localStorage: isLocal = false } = {}) {
+    if (!updates || typeof updates !== "object" || Array.isArray(updates)) return false;
+    storage = storage === localStorage || storage === "local" || isLocal ? localStorage : sessionStorage;
     const state = read(storage);
     const changed = new Set();
     for (const [key, data] of Object.entries(updates)) {
         if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
         const { $unset, ...values } = data;
-        state[key] = replace ? { ...values } : { ...state[key], ...values };
+        for (const field of Object.keys(values))
+            if (!safe(field)) delete values[field];
+        state[key] = replace ? values : { ...state[key], ...values };
         for (const field of Array.isArray($unset) ? $unset : ids($unset))
             if (typeof field === "string" && safe(field)) delete state[key][field];
         changed.add(key);
     }
-    if (!changed.size) return;
+    if (!changed.size) return false;
     storage.setItem("state", JSON.stringify(state));
     document.title = title;
     history.pushState(snapshot(), "", window.location.href);
     if (storage === sessionStorage) void sync().catch(console.error);
     await restore(readers(), changed, storage);
+    return true;
 }
 async function activate(source) {
     const data = await getData({ elements: [source], prefix: "state", normalize: false });
@@ -104,7 +109,7 @@ async function activate(source) {
             if (safe(key)) updates[key] = data;
     // Targets without a stable identity can be updated but cannot be restored.
     if (Object.keys(updates).length)
-        await write(updates, { title: source.getAttribute("state-title") || document.title, replace: true, storage: getStorage(source) });
+        await setState(updates, { title: source.getAttribute("state-title") || document.title, replace: true, storage: getStorage(source) });
     for (const target of targets)
         if (eligible(target) && !keys(target).length) await setData({ elements: [target], data });
     source.dispatchEvent(new window.CustomEvent("stateEnd"));
@@ -165,3 +170,6 @@ async function init() {
 }
 
 void init().catch(console.error);
+
+export { setState };
+export default { setState };
