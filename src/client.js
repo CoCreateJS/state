@@ -226,12 +226,21 @@ async function init() {
     Observer.init({
         name: "CoCreateStateDeclarations",
         types: ["attributes"],
-        callback: ({ target, attributeName }) => {
+        callback: ({ target, attributeName, oldValue }) => {
             if (attributeName === "state" || attributeName === "state-key" ||
                 attributeName === "state-on" ||
                 attributeName.startsWith("state.")) discover(target);
-            if (attributeName === "id") scheduleRestore(target);
-            else scheduleRestore();
+            if (attributeName === "id" && oldValue !== target.id) {
+                for (const area of [sessionStorage, localStorage]) {
+                    const state = read(area);
+                    if ((oldValue && Object.hasOwn(state, oldValue)) ||
+                        (target.id && Object.hasOwn(state, target.id))) {
+                        scheduleRestore(target);
+                        break;
+                    }
+                }
+            }
+            scheduleRestore();
         }
     });
     actions.init({
