@@ -20,8 +20,9 @@ const listeners = new WeakSet();
 const originals = new WeakMap();
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
 let observer, initialized = false;
-const readers = () => document.querySelectorAll("[state-id], [id]");
-const keys = element => ids(element.getAttribute("state-id") || element.id).filter(safe);
+const resolve = key => key.startsWith("$document")
+    ? queryElements({ element: document, selector: key })
+    : [document.getElementById(key)].filter(Boolean);
 const snapshot = () => ({
     sessionState: JSON.stringify(read(sessionStorage)),
     localState: JSON.stringify(read(localStorage)),
@@ -35,32 +36,39 @@ async function sync() {
         state: sessionStorage.getItem("state") || "{}",
         theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
 }
-async function restore(elements = readers(), changed, storage) {
-    const states = new Map();
-    if (!storage || storage === sessionStorage) states.set(sessionStorage, read(sessionStorage));
-    if (!storage || storage === localStorage) states.set(localStorage, read(localStorage));
-    for (const element of elements) {
-        if (!eligible(element)) continue;
-        const state = states.get(getStorage(element));
-        if (!state) continue;
-        const names = keys(element);
-        if (changed && !names.some(key => changed.has(key))) continue;
-        const data = Object.assign(Object.create(null), ...names.filter(key => Object.hasOwn(state, key)).map(key => state[key]));
+async function restore(elements, changed, storage) {
+    const destinations = new Map();
+    for (const area of [sessionStorage, localStorage]) {
+        if (storage && area !== storage) continue;
+        for (const [key, data] of Object.entries(read(area))) {
+            if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
+            for (const element of resolve(key)) {
+                if (!eligible(element) || getStorage(element) !== area) continue;
+                let entry = destinations.get(element);
+                if (!entry) destinations.set(element, entry = { data: Object.create(null), changed: false });
+                Object.assign(entry.data, data);
+                if (!changed || changed.has(key)) entry.changed = true;
+            }
+        }
+    }
+    for (const element of elements || document.querySelectorAll("*")) {
+        if (!eligible(element) || (storage && getStorage(element) !== storage)) continue;
+        const entry = destinations.get(element);
+        const data = entry?.data || {};
         let previous = originals.get(element);
+        if (changed && !entry?.changed && !previous) continue;
         if (!previous && !Object.keys(data).length) continue;
         if (!previous) originals.set(element, previous = new Map());
         for (const [key, value] of previous) {
             if (Object.hasOwn(data, key)) continue;
-            if (value === null) element.removeAttribute?.(key);
-            else element.setAttribute?.(key, value);
+            if (value === null) element.removeAttribute(key);
+            else element.setAttribute(key, value);
             previous.delete(key);
         }
-        for (const key of Object.keys(data)) {
-            // Ordinary attributes can be restored to their original presence/value.
-            // Property and method operations require a separate reversal contract.
-            if (!key.startsWith("$") && !previous.has(key) && element.getAttribute)
+        if (changed && !entry?.changed) continue;
+        for (const key of Object.keys(data))
+            if (!key.startsWith("$") && !previous.has(key))
                 previous.set(key, element.getAttribute(key));
-        }
         if (Object.keys(data).length) await setData({ elements: [element], data });
     }
 }
@@ -84,7 +92,7 @@ async function setState(updates, { title = document.title, replace = false, stor
     document.title = title;
     history.pushState(snapshot(), "", window.location.href);
     if (storage === sessionStorage) void sync().catch(console.error);
-    await restore(readers(), changed, storage);
+    await restore(undefined, changed, storage);
     return true;
 }
 async function activate(source) {
@@ -96,22 +104,20 @@ async function activate(source) {
         return;
     }
     if (!Object.keys(data).length) return;
-    const legacy = !source.hasAttribute("state-controls") && !source.hasAttribute("state-query") ? ids(source.getAttribute("state-to")) : [];
-    const targets = source.hasAttribute("state-controls")
-        ? ids(source.getAttribute("state-controls")).map(id => document.getElementById(id)).filter(Boolean)
-        : source.hasAttribute("state-query")
-            ? queryElements({ element: source, prefix: "state-" })
-            : legacy.length ? [] : [source];
     const updates = Object.create(null);
-    for (const key of legacy) if (safe(key)) updates[key] = data;
-    for (const target of targets)
-        if (eligible(target)) for (const key of keys(target))
+    if (source.hasAttribute("state-controls")) {
+        for (const key of ids(source.getAttribute("state-controls")))
             if (safe(key)) updates[key] = data;
-    // Targets without a stable identity can be updated but cannot be restored.
+    } else if (source.hasAttribute("state-query")) {
+        const key = source.attributes.getNamedItem("state-query").value;
+        if (safe(key) && key.startsWith("$document")) updates[key] = data;
+    } else if (safe(source.id)) {
+        updates[source.id] = data;
+    } else if (eligible(source)) {
+        await setData({ elements: [source], data });
+    }
     if (Object.keys(updates).length)
         await setState(updates, { title: source.getAttribute("state-title") || document.title, replace: true, storage: getStorage(source) });
-    for (const target of targets)
-        if (eligible(target) && !keys(target).length) await setData({ elements: [target], data });
     source.dispatchEvent(new window.CustomEvent("stateEnd"));
 }
 async function pop(event) {
