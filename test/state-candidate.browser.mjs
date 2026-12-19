@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +14,14 @@ const loadTool = name => {
 };
 const { chromium } = loadTool("playwright");
 const webpack = loadTool("webpack");
+const { factorySource } = require("./create-state-harness.cjs");
 const output = await mkdtemp(path.join(tmpdir(), "cocreate-state-candidate-"));
+const entry = path.join(output, "candidate-entry.js");
+await writeFile(entry, `import { getData, setData, queryElements } from "@cocreate/utils/browser";\n${factorySource}\nwindow.createStateCandidate = createState;\nwindow.queryStateCandidate = queryElements;\n`);
 const config = {
     mode: "development",
     target: "web",
-    entry: path.join(root, "test/state-candidate.browser-entry.js"),
+    entry,
     output: { path: output, filename: "candidate.js", iife: true },
     devtool: false,
     resolve: {

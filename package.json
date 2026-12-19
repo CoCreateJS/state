@@ -22,7 +22,7 @@
     "build": "webpack --mode=production --config webpack.config.js",
     "dev": "webpack --config webpack.config.js --watch",
     "test": "node --test test/*.test.cjs test/*.test.mjs",
-    "test:browser": "node test/state-candidate.browser.mjs"
+    "test:browser": "node test/state-candidate.browser.mjs && node test/state-utils-events.browser.mjs"
   },
   "repository": {
     "type": "git",

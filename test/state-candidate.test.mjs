@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createState } from "../src/client/createState.js";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { loadCreateState } = require("./create-state-harness.cjs");
+const createState = loadCreateState();
 
 function fixture() {
     const records = new Map(), messages = [], snapshots = [], applied = [];
