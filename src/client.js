@@ -60,7 +60,6 @@ async function restore(elements, changed, storage) {
     for (const element of active)
         if (!element.isConnected) active.delete(element);
     for (const element of elements || new Set([...destinations.keys(), ...active])) {
-        if (!eligible(element)) continue;
         const entry = destinations.get(element);
         const data = entry?.data || {};
         let previous = originals.get(element);
@@ -230,6 +229,17 @@ async function init() {
             if (attributeName === "state" || attributeName === "state-key" ||
                 attributeName === "state-on" ||
                 attributeName.startsWith("state.")) discover(target);
+            if (attributeName === "set-data" || attributeName === "state-set-data") {
+                if (target.id || originals.has(target) || queryMembers.size) scheduleRestore(target);
+            }
+            if (attributeName === "template") {
+                initializeElement(target);
+                for (const element of target.querySelectorAll("*")) {
+                    initializeElement(element);
+                    if (queryMembers.size) scheduleRestore(element);
+                }
+                if (queryMembers.size) scheduleRestore(target);
+            }
             if (attributeName === "id" && oldValue !== target.id) {
                 for (const area of [sessionStorage, localStorage]) {
                     const state = read(area);
