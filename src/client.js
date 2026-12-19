@@ -10,7 +10,9 @@ const read = storage => {
     } catch { return {}; }
 };
 
-const storage = window.sessionStorage;
+const { sessionStorage, localStorage } = window;
+const getStorage = element => element.hasAttribute("state-localstorage") || element.hasAttribute("state-onstoragechange")
+    ? localStorage : sessionStorage;
 const history = window.history;
 const controller = new AbortController();
 const options = { signal: controller.signal };
@@ -21,7 +23,8 @@ let observer, initialized = false;
 const readers = () => document.querySelectorAll("[state-id], [id]");
 const keys = element => ids(element.getAttribute("state-id") || element.id).filter(safe);
 const snapshot = () => ({
-    sessionState: JSON.stringify(read(storage)),
+    sessionState: JSON.stringify(read(sessionStorage)),
+    localState: JSON.stringify(read(localStorage)),
     title: document.title, url: window.location.href
 });
 async function sync() {
@@ -29,13 +32,17 @@ async function sync() {
     if (!service) return;
     const worker = service.controller || (await service.ready).active;
     worker?.postMessage({ action: "setActiveState",
-        state: storage.getItem("state") || "{}",
+        state: sessionStorage.getItem("state") || "{}",
         theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
 }
-async function restore(elements = readers(), changed) {
-    const state = read(storage);
+async function restore(elements = readers(), changed, storage) {
+    const states = new Map();
+    if (!storage || storage === sessionStorage) states.set(sessionStorage, read(sessionStorage));
+    if (!storage || storage === localStorage) states.set(localStorage, read(localStorage));
     for (const element of elements) {
         if (!eligible(element)) continue;
+        const state = states.get(getStorage(element));
+        if (!state) continue;
         const names = keys(element);
         if (changed && !names.some(key => changed.has(key))) continue;
         const data = Object.assign(Object.create(null), ...names.filter(key => Object.hasOwn(state, key)).map(key => state[key]));
@@ -57,7 +64,7 @@ async function restore(elements = readers(), changed) {
         if (Object.keys(data).length) await setData({ elements: [element], data });
     }
 }
-async function write(updates, { title = document.title, replace = false } = {}) {
+async function write(updates, { title = document.title, replace = false, storage = sessionStorage } = {}) {
     const state = read(storage);
     const changed = new Set();
     for (const [key, data] of Object.entries(updates)) {
@@ -72,8 +79,8 @@ async function write(updates, { title = document.title, replace = false } = {}) 
     storage.setItem("state", JSON.stringify(state));
     document.title = title;
     history.pushState(snapshot(), "", window.location.href);
-    void sync().catch(console.error);
-    await restore(readers(), changed);
+    if (storage === sessionStorage) void sync().catch(console.error);
+    await restore(readers(), changed, storage);
 }
 async function activate(source) {
     const data = await getData({ elements: [source], prefix: "state", normalize: false });
@@ -97,14 +104,15 @@ async function activate(source) {
             if (safe(key)) updates[key] = data;
     // Targets without a stable identity can be updated but cannot be restored.
     if (Object.keys(updates).length)
-        await write(updates, { title: source.getAttribute("state-title") || document.title, replace: true });
+        await write(updates, { title: source.getAttribute("state-title") || document.title, replace: true, storage: getStorage(source) });
     for (const target of targets)
         if (eligible(target) && !keys(target).length) await setData({ elements: [target], data });
     source.dispatchEvent(new window.CustomEvent("stateEnd"));
 }
 async function pop(event) {
-    if (typeof event.state?.sessionState !== "string") return;
-    storage.setItem("state", event.state.sessionState);
+    if (!event.state) return;
+    if (typeof event.state.sessionState === "string") sessionStorage.setItem("state", event.state.sessionState);
+    if (typeof event.state.localState === "string") localStorage.setItem("state", event.state.localState);
     if (event.state.title !== undefined) document.title = event.state.title;
     void sync();
     await restore();
@@ -125,6 +133,10 @@ async function init() {
     initialized = true;
     if (!history.state?.sessionState) history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
     window.addEventListener("popstate", event => pop(event).catch(console.error), options);
+    window.addEventListener("storage", event => {
+        if (event.storageArea === localStorage && (event.key === "state" || event.key === null))
+            restore(document.querySelectorAll('[state-onstoragechange]:not([state-onstoragechange="false"])'), undefined, localStorage).catch(console.error);
+    }, options);
     const syncVisible = () => {
         if (document.visibilityState !== "hidden") void sync().catch(console.error);
     };
