@@ -1,6 +1,6 @@
 {
   "name": "@cocreate/state",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Declarative browser state management and server operational state, including worker lifecycle, cordon, drain and shutdown.",
   "keywords": [
     "javascript",

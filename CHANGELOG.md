@@ -1,3 +1,15 @@
+# [3.2.0](https://github.com/CoCreateJS/state/compare/v3.1.0...v3.2.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* update [@cocreate](https://github.com/cocreate) dependencies ([c0617e4](https://github.com/CoCreateJS/state/commit/c0617e4146a238f30bb16503ede9be8a89de4022))
+
+
+### Features
+
+* use Elements Prototype implementation ([6392116](https://github.com/CoCreateJS/state/commit/6392116cc6652b3817ba656a9511f7a5d79cd154))
+
 # [3.1.0](https://github.com/CoCreateJS/state/compare/v3.0.2...v3.1.0) (2026-12-13)
 
 
