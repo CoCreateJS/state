@@ -25,7 +25,6 @@ const resolve = key => key.startsWith("$document")
     : [document.getElementById(key)].filter(Boolean);
 const snapshot = () => ({
     sessionState: JSON.stringify(read(sessionStorage)),
-    localState: JSON.stringify(read(localStorage)),
     title: document.title, url: window.location.href
 });
 async function sync() {
@@ -90,8 +89,12 @@ async function setState(updates, { title = document.title, replace = false, stor
     if (!changed.size) return false;
     storage.setItem("state", JSON.stringify(state));
     document.title = title;
-    history.pushState(snapshot(), "", window.location.href);
-    if (storage === sessionStorage) void sync().catch(console.error);
+    if (storage === sessionStorage) {
+        history.pushState(snapshot(), "", window.location.href);
+        void sync().catch(console.error);
+    } else {
+        history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
+    }
     await restore(undefined, changed, storage);
     return true;
 }
@@ -126,10 +129,9 @@ async function activate(source) {
 async function pop(event) {
     if (!event.state) return;
     if (typeof event.state.sessionState === "string") sessionStorage.setItem("state", event.state.sessionState);
-    if (typeof event.state.localState === "string") localStorage.setItem("state", event.state.localState);
     if (event.state.title !== undefined) document.title = event.state.title;
-    void sync();
-    await restore();
+    void sync().catch(console.error);
+    await restore(undefined, undefined, sessionStorage);
 }
 function discover(source) {
     const previous = listeners.get(source);
@@ -158,7 +160,7 @@ function initializeElement(element) {
 async function init() {
     if (initialized) return;
     initialized = true;
-    if (!history.state?.sessionState) history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
+    if (typeof history.state?.sessionState !== "string" || history.state.url !== window.location.href) history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
     window.addEventListener("popstate", event => pop(event).catch(console.error));
     window.addEventListener("storage", event => {
         if (event.storageArea === localStorage && (event.key === "state" || event.key === null))
@@ -171,7 +173,7 @@ async function init() {
     window.addEventListener("focus", syncVisible);
     document.addEventListener?.("visibilitychange", syncVisible);
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
-    window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync(); });
+    window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync().catch(console.error); });
     for (const source of document.querySelectorAll("*")) discover(source);
     Observer.init({
         name: "CoCreateState",
