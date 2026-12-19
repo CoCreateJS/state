@@ -2,6 +2,7 @@ import "@cocreate/elements";
 import Observer from "@cocreate/observer";
 import { actions as Action } from "@cocreate/elements";
 import { uid } from "@cocreate/utils";
+import { createState } from "./client/createState.js";
 
 const { localStorage, sessionStorage } = globalThis;
 
@@ -501,8 +502,8 @@ Action.init({
 
 init();
 
-export { setState };
-export default { initElements, initElement, stateAttributes, setState };
+export { createState, setState };
+export default { initElements, initElement, stateAttributes, setState, createState };
 
 /**
  *

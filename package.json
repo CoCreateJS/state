@@ -20,7 +20,9 @@
   "scripts": {
     "start": "webpack --config webpack.config.js",
     "build": "webpack --mode=production --config webpack.config.js",
-    "dev": "webpack --config webpack.config.js --watch"
+    "dev": "webpack --config webpack.config.js --watch",
+    "test": "node --test test/*.test.cjs test/*.test.mjs",
+    "test:browser": "node test/state-candidate.browser.mjs"
   },
   "repository": {
     "type": "git",
@@ -43,7 +45,9 @@
     "@cocreate/utils": "^3.2.0"
   },
   "devDependencies": {
-    "@cocreate/webpack": "^3.0.2"
+    "@cocreate/webpack": "^3.0.2",
+    "playwright": "1.66.0",
+    "webpack": "^5.110.1"
   },
   "type": "module",
   "browser": "./src/client.js"
