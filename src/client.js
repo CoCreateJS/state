@@ -20,6 +20,8 @@ const listeners = new WeakMap();
 const pending = new Set();
 const originals = new WeakMap();
 const active = new Set();
+let queryMembers = new Map();
+let queryPending = false;
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
 let initialized = false;
 const resolve = key => key.startsWith("$document")
@@ -39,10 +41,13 @@ async function sync() {
 }
 async function restore(elements, changed, storage) {
     const destinations = new Map();
+    const members = new Map();
     for (const area of [sessionStorage, localStorage]) {
         for (const [key, data] of Object.entries(read(area))) {
             if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
-            for (const element of resolve(key)) {
+            const targets = resolve(key);
+            if (key.startsWith("$document")) members.set(key, new Set(targets));
+            for (const element of targets) {
                 if (!eligible(element)) continue;
                 let entry = destinations.get(element);
                 if (!entry) destinations.set(element, entry = { data: Object.create(null), changed: false });
@@ -51,6 +56,7 @@ async function restore(elements, changed, storage) {
             }
         }
     }
+    queryMembers = members;
     for (const element of active)
         if (!element.isConnected) active.delete(element);
     for (const element of elements || new Set([...destinations.keys(), ...active])) {
@@ -158,6 +164,20 @@ function discover(source) {
             }).catch(console.error);
         }, { signal: controller.signal });
 }
+function checkQueries() {
+    if (!queryMembers.size || queryPending) return;
+    queryPending = true;
+    queueMicrotask(() => {
+        queryPending = false;
+        for (const [key, previous] of queryMembers) {
+            const current = new Set(resolve(key));
+            if (current.size !== previous.size || [...current].some(element => !previous.has(element))) {
+                restore().catch(console.error);
+                break;
+            }
+        }
+    });
+}
 function initializeElement(element) {
     if (!element.isConnected) return;
     discover(element);
@@ -190,6 +210,7 @@ async function init() {
         name: "CoCreateState",
         types: ["addedNodes", "removedNodes"],
         callback: ({ target, type }) => {
+            checkQueries();
             if (type === "addedNodes") initializeElement(target);
             else if (!target.isConnected) {
                 active.delete(target);
@@ -205,6 +226,7 @@ async function init() {
             if (attributeName === "state" || attributeName === "state-key" ||
                 attributeName === "state-on" || attributeName === "actions" ||
                 attributeName.startsWith("state.")) discover(target);
+            checkQueries();
             if (attributeName === "id") initializeElement(target);
         }
     });
