@@ -161,7 +161,12 @@ async function init() {
     document.addEventListener?.("visibilitychange", syncVisible);
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
     window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync().catch(console.error); });
-    events.initPrefix("state", ["click"], persist);
+    events.initPrefix({
+        state: {
+            events: ["click"],
+            execute: persist
+        }
+    });
     Observer.init({
         name: "CoCreateState",
         types: ["addedNodes", "removedNodes"],
