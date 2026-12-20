@@ -4,17 +4,14 @@ import { getData, setData, queryElements } from "@cocreate/utils/browser";
 
 const ids = value => typeof value === "string" ? [...new Set(value.split(",").map(id => id.trim()).filter(Boolean))] : [];
 const safe = key => typeof key === "string" && !!key && !["__proto__", "constructor", "prototype"].includes(key.toLowerCase());
-const read = storage => {
+const read = () => {
     try {
-        const data = JSON.parse(storage.getItem("state") || "{}");
+        const data = JSON.parse(sessionStorage.getItem("state") || "{}");
         return data && typeof data === "object" && !Array.isArray(data) ? data : {};
     } catch { return {}; }
 };
 
-const { sessionStorage, localStorage } = window;
-const getStorage = element => (element.hasAttribute("state-localstorage") && element.getAttribute("state-localstorage") !== "false") ||
-    (element.hasAttribute("state-onstoragechange") && element.getAttribute("state-onstoragechange") !== "false")
-    ? localStorage : sessionStorage;
+const { sessionStorage } = window;
 const history = window.history;
 const listeners = new WeakMap();
 const pending = new Set();
@@ -28,7 +25,7 @@ const resolve = key => key.startsWith("$document")
     ? queryElements({ element: document, selector: key })
     : [document.getElementById(key)].filter(Boolean);
 const snapshot = () => ({
-    sessionState: JSON.stringify(read(sessionStorage)),
+    sessionState: JSON.stringify(read()),
     title: document.title, url: window.location.href
 });
 async function sync() {
@@ -39,21 +36,19 @@ async function sync() {
         state: sessionStorage.getItem("state") || "{}",
         theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
 }
-async function restore(elements, changed, storage) {
+async function restore(elements, changed) {
     const destinations = new Map();
     const members = new Map();
-    for (const area of [sessionStorage, localStorage]) {
-        for (const [key, data] of Object.entries(read(area))) {
-            if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
-            const targets = resolve(key);
-            if (key.startsWith("$document")) members.set(key, new Set(targets));
-            for (const element of targets) {
-                if (!eligible(element)) continue;
-                let entry = destinations.get(element);
-                if (!entry) destinations.set(element, entry = { data: Object.create(null), changed: false });
-                Object.assign(entry.data, data);
-                if (!changed || ((!storage || area === storage) && changed.has(key))) entry.changed = true;
-            }
+    for (const [key, data] of Object.entries(read())) {
+        if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
+        const targets = resolve(key);
+        if (key.startsWith("$document")) members.set(key, new Set(targets));
+        for (const element of targets) {
+            if (!eligible(element)) continue;
+            let entry = destinations.get(element);
+            if (!entry) destinations.set(element, entry = { data: Object.create(null), changed: false });
+            Object.assign(entry.data, data);
+            if (!changed || changed.has(key)) entry.changed = true;
         }
     }
     queryMembers = members;
@@ -84,10 +79,9 @@ async function restore(elements, changed, storage) {
         if (Object.keys(data).length) await setData({ elements: [element], data });
     }
 }
-async function setState(updates, { title = document.title, replace = false, storage, localStorage: isLocal = false } = {}) {
+async function setState(updates, { title = document.title, replace = false } = {}) {
     if (!updates || typeof updates !== "object" || Array.isArray(updates)) return false;
-    storage = storage === localStorage || storage === "local" || isLocal ? localStorage : sessionStorage;
-    const state = read(storage);
+    const state = read();
     const changed = new Set();
     for (const [key, data] of Object.entries(updates)) {
         if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
@@ -100,15 +94,11 @@ async function setState(updates, { title = document.title, replace = false, stor
         changed.add(key);
     }
     if (!changed.size) return false;
-    storage.setItem("state", JSON.stringify(state));
+    sessionStorage.setItem("state", JSON.stringify(state));
     document.title = title;
-    if (storage === sessionStorage) {
-        history.pushState(snapshot(), "", window.location.href);
-        void sync().catch(console.error);
-    } else {
-        history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
-    }
-    await restore(undefined, changed, storage);
+    history.pushState(snapshot(), "", window.location.href);
+    void sync().catch(console.error);
+    await restore(undefined, changed);
     return true;
 }
 async function activate(source) {
@@ -134,7 +124,7 @@ async function activate(source) {
         await setData({ elements: [source], data });
     }
     if (Object.keys(updates).length)
-        await setState(updates, { title: source.getAttribute("state-title") || document.title, replace: true, storage: getStorage(source) });
+        await setState(updates, { title: source.getAttribute("state-title") || document.title, replace: true });
 }
 async function pop(event) {
     if (!event.state) return;
@@ -196,10 +186,6 @@ async function init() {
     initialized = true;
     if (typeof history.state?.sessionState !== "string" || history.state.url !== window.location.href) history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
     window.addEventListener("popstate", event => pop(event).catch(console.error));
-    window.addEventListener("storage", event => {
-        if (event.storageArea === localStorage && (event.key === "state" || event.key === null))
-            restore(document.querySelectorAll('[state-onstoragechange]:not([state-onstoragechange="false"])'), undefined, localStorage).catch(console.error);
-    });
     const syncVisible = () => {
         if (document.visibilityState !== "hidden") void sync().catch(console.error);
     };
@@ -241,13 +227,10 @@ async function init() {
                 if (queryMembers.size) scheduleRestore(target);
             }
             if (attributeName === "id" && oldValue !== target.id) {
-                for (const area of [sessionStorage, localStorage]) {
-                    const state = read(area);
-                    if ((oldValue && Object.hasOwn(state, oldValue)) ||
-                        (target.id && Object.hasOwn(state, target.id))) {
-                        scheduleRestore(target);
-                        break;
-                    }
+                const state = read();
+                if ((oldValue && Object.hasOwn(state, oldValue)) ||
+                    (target.id && Object.hasOwn(state, target.id))) {
+                    scheduleRestore(target);
                 }
             }
             scheduleRestore();
