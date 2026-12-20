@@ -1,6 +1,6 @@
-import { actions } from "@cocreate/elements";
+import { events } from "@cocreate/elements";
 import Observer from "@cocreate/observer";
-import { getData, setData, queryElements } from "@cocreate/utils/browser";
+import { setData, queryElements } from "@cocreate/utils/browser";
 
 const ids = value => typeof value === "string" ? [...new Set(value.split(",").map(id => id.trim()).filter(Boolean))] : [];
 const safe = key => typeof key === "string" && !!key && !["__proto__", "constructor", "prototype"].includes(key.toLowerCase());
@@ -13,7 +13,6 @@ const read = () => {
 
 const { sessionStorage } = window;
 const history = window.history;
-const listeners = new WeakMap();
 const pending = new Set();
 const originals = new WeakMap();
 const active = new Set();
@@ -41,6 +40,7 @@ async function restore(elements, changed) {
     const members = new Map();
     for (const [key, data] of Object.entries(read())) {
         if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
+        if (data.name === "state" && data.options && Array.isArray(data.ops)) continue;
         const targets = resolve(key);
         if (key.startsWith("$document")) members.set(key, new Set(targets));
         for (const element of targets) {
@@ -101,62 +101,30 @@ async function setState(updates, { title = document.title, replace = false } = {
     await restore(undefined, changed);
     return true;
 }
-async function activate(source) {
-    const data = await getData({ elements: [source], prefix: "state", normalize: false });
-    const navigation = [data.href, data.src].find(value => value === "$back" || value === "$forward");
-    if (navigation === "$back" || navigation === "$forward") {
-        history[navigation.slice(1)]();
+async function persist({ element, name, options, ops }) {
+    if (Array.isArray(options.controls) && !options.controls.length) {
+        console.warn("[CoCreate State] State declaration was not persisted because its controls destination is empty.", element);
         return;
     }
-    if (!Object.keys(data).length) {
+    const key = element.id || options.controls?.[0] ||
+        (typeof options.query === "string" && options.query.startsWith("$document") ? options.query : "");
+    const needsSource = options.element || ops.some(([key, , ast]) => ast === true ||
+        (typeof key === "string" && key.toLowerCase().startsWith("$insertadjacent")));
+    if (!safe(key) || (needsSource && !element.id)) {
+        console.warn("[CoCreate State] State declaration was not persisted because it lacks a stable source destination or evaluation context.", element);
         return;
     }
-    const updates = Object.create(null);
-    if (source.hasAttribute("state-controls")) {
-        for (const key of ids(source.getAttribute("state-controls")))
-            if (safe(key)) updates[key] = data;
-    } else if (source.hasAttribute("state-query")) {
-        const key = source.attributes.getNamedItem("state-query").value;
-        if (safe(key) && key.startsWith("$document")) updates[key] = data;
-    } else if (safe(source.id)) {
-        updates[source.id] = data;
-    } else if (eligible(source)) {
-        await setData({ elements: [source], data });
-    }
-    if (Object.keys(updates).length)
-        await setState(updates, { title: source.getAttribute("state-title") || document.title, replace: true });
+    await setState({ [key]: { name, options, ops } }, {
+        title: options.title || document.title,
+        replace: true
+    });
 }
 async function pop(event) {
     if (!event.state) return;
     if (typeof event.state.sessionState === "string") sessionStorage.setItem("state", event.state.sessionState);
     if (event.state.title !== undefined) document.title = event.state.title;
     void sync().catch(console.error);
-    await restore(undefined, undefined, sessionStorage);
-}
-function hasDeclaration(source) {
-    if (source.hasAttribute("state") || source.hasAttribute("state-key")) return true;
-    const attributes = source.attributes;
-    for (let i = 0; i < attributes.length; i++)
-        if (attributes[i].name.startsWith("state.")) return true;
-    return false;
-}
-function discover(source) {
-    const previous = listeners.get(source);
-    if (previous) {
-        previous.abort();
-        listeners.delete(source);
-    }
-    if (!hasDeclaration(source) || source.closest("[template]")) return;
-    const controller = new AbortController();
-    listeners.set(source, controller);
-    for (const event of ids(source.getAttribute("state-on") || "click"))
-        source.addEventListener(event, invocation => {
-            const actionSource = invocation.target.closest?.("[actions]")?.attributes.getNamedItem("actions")?.value || "";
-            if (event === "click" && /(?:^|,)\s*state(?=\s*(?:[.,(]|$))/.test(actionSource)) return;
-            activate(source).then(() => {
-                source.dispatchEvent(new window.CustomEvent("stateEnd"));
-            }).catch(console.error);
-        }, { signal: controller.signal });
+    await restore();
 }
 function scheduleRestore(element) {
     if (element) pending.add(element);
@@ -178,7 +146,6 @@ function scheduleRestore(element) {
 }
 function initializeElement(element) {
     if (!element.isConnected) return;
-    if (element.hasAttributes() || listeners.has(element)) discover(element);
     if (element.id || originals.has(element)) scheduleRestore(element);
 }
 async function init() {
@@ -194,11 +161,7 @@ async function init() {
     document.addEventListener?.("visibilitychange", syncVisible);
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
     window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync().catch(console.error); });
-    const sources = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
-    while (sources.nextNode()) {
-        const source = sources.currentNode;
-        if (source.hasAttributes()) discover(source);
-    }
+    events.initPrefix("state", ["click"], persist);
     Observer.init({
         name: "CoCreateState",
         types: ["addedNodes", "removedNodes"],
@@ -212,9 +175,6 @@ async function init() {
         name: "CoCreateStateDeclarations",
         types: ["attributes"],
         callback: ({ target, attributeName, oldValue }) => {
-            if (attributeName === "state" || attributeName === "state-key" ||
-                attributeName === "state-on" ||
-                attributeName.startsWith("state.")) discover(target);
             if (attributeName === "set-data" || attributeName === "state-set-data") {
                 if (target.id || originals.has(target) || queryMembers.size) scheduleRestore(target);
             }
@@ -234,14 +194,6 @@ async function init() {
                 }
             }
             scheduleRestore();
-        }
-    });
-    actions.init({
-        name: "state",
-        endEvent: "stateEnd",
-        callback: async ({ element, end }) => {
-            await activate(element);
-            end();
         }
     });
     await restore();
