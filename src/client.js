@@ -44,6 +44,14 @@ const eligible = element => element.getAttribute?.("state-set-data") !== "false"
 const snapshot = state => ({ sessionState: state, title: document.title, url: location.href });
 let navigationTime = 0;
 
+let stateWork = Promise.resolve();
+
+function enqueueStateWork(work) {
+	const result = stateWork.then(work);
+	stateWork = result.catch(console.error);
+	return result;
+}
+
 const sameTarget = (left, right) => left.name === right.name && left.query === right.query &&
 	(!left.controls && !right.controls || Array.isArray(left.controls) && Array.isArray(right.controls) &&
 		left.controls.length === right.controls.length && left.controls.every((id, index) => id === right.controls[index]));
