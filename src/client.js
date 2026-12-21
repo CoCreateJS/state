@@ -1,208 +1,176 @@
 import { events } from "@cocreate/elements";
 import Observer from "@cocreate/observer";
-import { setData, queryElements } from "@cocreate/utils/browser";
-
-const ids = value => typeof value === "string" ? [...new Set(value.split(",").map(id => id.trim()).filter(Boolean))] : [];
-const safe = key => typeof key === "string" && !!key && !["__proto__", "constructor", "prototype"].includes(key.toLowerCase());
-const read = () => {
-    try {
-        const data = JSON.parse(sessionStorage.getItem("state") || "{}");
-        return data && typeof data === "object" && !Array.isArray(data) ? data : {};
-    } catch { return {}; }
-};
+import { queryElements } from "@cocreate/utils/browser";
 
 const { sessionStorage } = window;
 const history = window.history;
-const pending = new Set();
-const originals = new WeakMap();
-const active = new Set();
-let queryMembers = new Map();
-let queryPending = false;
+const interactions = new WeakMap();
+const safe = key => typeof key === "string" && !!key && !["__proto__", "constructor", "prototype"].includes(key.toLowerCase());
+const read = () => {
+	try {
+		const state = JSON.parse(sessionStorage.getItem("state") || "[]");
+		return Array.isArray(state)
+			? state.filter(declaration => declaration && typeof declaration.name === "string" && Array.isArray(declaration.ops))
+				.map(declaration => ({ ...declaration, ops: declaration.ops.filter(operation => Array.isArray(operation) && safe(operation[0])) }))
+				.filter(declaration => declaration.ops.length)
+			: [];
+	} catch { return []; }
+};
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
+const snapshot = interaction => ({ sessionState: read(), title: document.title, url: location.href, interaction });
+let nextInteraction = Number(history.state?.interaction) || 0;
 let initialized = false;
-const resolve = key => key.startsWith("$document")
-    ? queryElements({ element: document, selector: key })
-    : [document.getElementById(key)].filter(Boolean);
-const snapshot = () => ({
-    sessionState: JSON.stringify(read()),
-    title: document.title, url: window.location.href
-});
+
+function signature(declaration) {
+	return JSON.stringify(Object.entries(declaration).filter(([key]) => key !== "ops").sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function merge(state, declarations) {
+	const result = state.map(declaration => ({ ...declaration, ops: [...declaration.ops] }));
+	for (const declaration of declarations) {
+		if (!declaration || typeof declaration.name !== "string" || !Array.isArray(declaration.ops)) continue;
+		let current = result.find(item => signature(item) === signature(declaration));
+		if (!current) result.push(current = { ...declaration, ops: [] });
+		for (const operation of declaration.ops) {
+			if (!Array.isArray(operation) || !safe(operation[0])) continue;
+			const index = current.ops.findIndex(([key]) => key === operation[0]);
+			if (index < 0) current.ops.push(operation);
+			else current.ops[index] = operation;
+		}
+	}
+	return result.filter(declaration => declaration.ops.length);
+}
+
+function save(state, { title = document.title, url = location.href, event } = {}) {
+	sessionStorage.setItem("state", JSON.stringify(state));
+	document.title = title;
+	let interaction;
+	if (event && typeof event === "object") {
+		interaction = interactions.get(event);
+		if (!interaction) interactions.set(event, interaction = { id: ++nextInteraction, recorded: false });
+	}
+	const entry = { ...snapshot(interaction?.id), url };
+	if (interaction && !interaction.recorded) {
+		history.pushState(entry, "", url);
+		interaction.recorded = true;
+	} else if (interaction && history.state?.interaction === interaction.id) history.replaceState(entry, "", url);
+	else if (interaction) history.replaceState({ ...snapshot(history.state?.interaction), url }, "", url);
+	else history.pushState(entry, "", url);
+	void sync().catch(console.error);
+}
+
 async function sync() {
-    const service = window.navigator.serviceWorker;
-    if (!service) return;
-    const worker = service.controller || (await service.ready).active;
-    worker?.postMessage({ action: "setActiveState",
-        state: sessionStorage.getItem("state") || "{}",
-        theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
+	const service = navigator.serviceWorker;
+	if (!service) return;
+	const worker = service.controller || (await service.ready).active;
+	worker?.postMessage({ action: "setActiveState", state: sessionStorage.getItem("state") || "[]",
+		theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
 }
-async function restore(elements, changed) {
-    const destinations = new Map();
-    const members = new Map();
-    for (const [key, data] of Object.entries(read())) {
-        if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
-        if (data.name === "state" && data.options && Array.isArray(data.ops)) continue;
-        const targets = resolve(key);
-        if (key.startsWith("$document")) members.set(key, new Set(targets));
-        for (const element of targets) {
-            if (!eligible(element)) continue;
-            let entry = destinations.get(element);
-            if (!entry) destinations.set(element, entry = { data: Object.create(null), changed: false });
-            Object.assign(entry.data, data);
-            if (!changed || changed.has(key)) entry.changed = true;
-        }
-    }
-    queryMembers = members;
-    for (const element of active)
-        if (!element.isConnected) active.delete(element);
-    for (const element of elements || new Set([...destinations.keys(), ...active])) {
-        const entry = destinations.get(element);
-        const data = entry?.data || {};
-        let previous = originals.get(element);
-        if (changed && !entry?.changed && !previous) continue;
-        if (!previous && !Object.keys(data).length) continue;
-        if (!previous) originals.set(element, previous = new Map());
-        active.add(element);
-        for (const [key, value] of previous) {
-            if (Object.hasOwn(data, key)) continue;
-            if (value === null) element.removeAttribute(key);
-            else element.setAttribute(key, value);
-            previous.delete(key);
-        }
-        if (!previous.size && !Object.keys(data).length) {
-            originals.delete(element);
-            active.delete(element);
-        }
-        if (changed && !entry?.changed) continue;
-        for (const key of Object.keys(data))
-            if (!key.startsWith("$") && !previous.has(key))
-                previous.set(key, element.getAttribute(key));
-        if (Object.keys(data).length) await setData({ elements: [element], data });
-    }
+
+function resolve(declaration) {
+	if (Array.isArray(declaration.controls)) return declaration.controls.map(id => document.getElementById(id)).filter(Boolean);
+	if (typeof declaration.query === "string") return queryElements({ element: document, selector: declaration.query });
+	return [];
 }
-async function setState(updates, { title = document.title, replace = false } = {}) {
-    if (!updates || typeof updates !== "object" || Array.isArray(updates)) return false;
-    const state = read();
-    const changed = new Set();
-    for (const [key, data] of Object.entries(updates)) {
-        if (!safe(key) || !data || typeof data !== "object" || Array.isArray(data)) continue;
-        const { $unset, ...values } = data;
-        for (const field of Object.keys(values))
-            if (!safe(field)) delete values[field];
-        state[key] = replace ? values : { ...state[key], ...values };
-        for (const field of Array.isArray($unset) ? $unset : ids($unset))
-            if (typeof field === "string" && safe(field)) delete state[key][field];
-        changed.add(key);
-    }
-    if (!changed.size) return false;
-    sessionStorage.setItem("state", JSON.stringify(state));
-    document.title = title;
-    history.pushState(snapshot(), "", window.location.href);
-    void sync().catch(console.error);
-    await restore(undefined, changed);
-    return true;
+
+async function execute(declaration, elements) {
+	const targets = resolve(declaration).filter(element => eligible(element) && (!elements || elements.has(element)));
+	if (!targets.length) return;
+	if (Array.isArray(declaration.controls)) {
+		const controls = declaration.controls.filter(id => targets.includes(document.getElementById(id)));
+		await events.execute(controls.length === declaration.controls.length ? declaration : { ...declaration, controls });
+	} else await events.execute(declaration, { destinations: targets });
 }
-async function persist({ element, name, options, ops }) {
-    if (Array.isArray(options.controls) && !options.controls.length) {
-        console.warn("[CoCreate State] State declaration was not persisted because its controls destination is empty.", element);
-        return;
-    }
-    const key = element.id || options.controls?.[0] ||
-        (typeof options.query === "string" && options.query.startsWith("$document") ? options.query : "");
-    const needsSource = options.element || ops.some(([key, , ast]) => ast === true ||
-        (typeof key === "string" && key.toLowerCase().startsWith("$insertadjacent")));
-    if (!safe(key) || (needsSource && !element.id)) {
-        console.warn("[CoCreate State] State declaration was not persisted because it lacks a stable source destination or evaluation context.", element);
-        return;
-    }
-    await setState({ [key]: { name, options, ops } }, {
-        title: options.title || document.title,
-        replace: true
-    });
+
+async function restore(state = read(), elements) {
+	for (const declaration of state) await execute(declaration, elements);
 }
+
+function persist(declaration, { event, declarations }) {
+	if (!declarations.length) return;
+	const state = merge(read(), declarations);
+	save(state, { title: declaration.title || document.title, event });
+}
+
+async function setState(updates, { title = document.title, url = location.href, replace = false } = {}) {
+	if (!updates || typeof updates !== "object" || Array.isArray(updates)) return false;
+	let state = read();
+	const additions = [];
+	let changed = false;
+	for (const [destination, data] of Object.entries(updates)) {
+		if (!safe(destination) || !data || typeof data !== "object" || Array.isArray(data)) continue;
+		const query = destination.startsWith("$document") ? destination : undefined;
+		const controls = query ? undefined : [...new Set(destination.split(",").map(id => id.trim()).filter(Boolean))];
+		if (!query && !controls.length) continue;
+		const matches = declaration => query ? declaration.query === query : declaration.controls?.some(id => controls.includes(id));
+		if (replace) state = state.filter(declaration => !matches(declaration));
+		const { $unset, ...values } = data;
+		const unset = new Set(Array.isArray($unset) ? $unset : typeof $unset === "string" ? $unset.split(",").map(key => key.trim()) : []);
+		if (unset.size) {
+			state = state.map(declaration => matches(declaration)
+				? { ...declaration, ops: declaration.ops.filter(([key]) => !unset.has(key)) }
+				: declaration).filter(declaration => declaration.ops.length);
+			changed = true;
+		}
+		const ops = Object.entries(values).filter(([key]) => safe(key)).map(([key, value]) => [key, value, "value"]);
+		if (ops.length) {
+			const declaration = { name: "state", ...(query ? { query } : { controls }), toggle: false, ops };
+			additions.push(declaration);
+			changed = true;
+		}
+	}
+	if (!changed) return false;
+	for (const declaration of additions) await execute(declaration);
+	save(merge(state, additions), { title, url });
+	return true;
+}
+
 async function pop(event) {
-    if (!event.state) return;
-    if (typeof event.state.sessionState === "string") sessionStorage.setItem("state", event.state.sessionState);
-    if (event.state.title !== undefined) document.title = event.state.title;
-    void sync().catch(console.error);
-    await restore();
+	if (!event.state) return;
+	const state = Array.isArray(event.state.sessionState) ? event.state.sessionState : [];
+	sessionStorage.setItem("state", JSON.stringify(state));
+	if (event.state.title !== undefined) document.title = event.state.title;
+	void sync().catch(console.error);
+	await restore(state);
 }
-function scheduleRestore(element) {
-    if (element) pending.add(element);
-    if (queryPending || (!pending.size && !queryMembers.size)) return;
-    queryPending = true;
-    queueMicrotask(() => {
-        queryPending = false;
-        const elements = [...pending];
-        pending.clear();
-        for (const [key, previous] of queryMembers) {
-            const current = resolve(key);
-            if (current.length !== previous.size || current.some(element => !previous.has(element))) {
-                restore().catch(console.error);
-                return;
-            }
-        }
-        if (elements.length) restore(elements).catch(console.error);
-    });
+
+function restoreAdded(root) {
+	if (root?.nodeType !== 1) return;
+	const elements = [root, ...root.querySelectorAll("[id]")].filter(element => element.id && eligible(element));
+	if (!elements.length) return;
+	const ids = new Set(elements.map(element => element.id));
+	const state = read().filter(declaration => declaration.controls?.some(id => ids.has(id)));
+	void restore(state, new Set(elements)).catch(console.error);
 }
-function initializeElement(element) {
-    if (!element.isConnected) return;
-    if (element.id || originals.has(element)) scheduleRestore(element);
-}
+
 async function init() {
-    if (initialized) return;
-    initialized = true;
-    if (typeof history.state?.sessionState !== "string" || history.state.url !== window.location.href) history.replaceState({ ...history.state, ...snapshot() }, "", window.location.href);
-    window.addEventListener("popstate", event => pop(event).catch(console.error));
-    const syncVisible = () => {
-        if (document.visibilityState !== "hidden") void sync().catch(console.error);
-    };
-    window.addEventListener("pageshow", syncVisible);
-    window.addEventListener("focus", syncVisible);
-    document.addEventListener?.("visibilitychange", syncVisible);
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
-    window.navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync().catch(console.error); });
-    events.initPrefix({
-        state: {
-            events: ["click"],
-            execute: persist
-        }
-    });
-    Observer.init({
-        name: "CoCreateState",
-        types: ["addedNodes", "removedNodes"],
-        callback: ({ target, type }) => {
-            if (type === "addedNodes") initializeElement(target);
-            else if (!target.isConnected) active.delete(target);
-            scheduleRestore();
-        }
-    });
-    Observer.init({
-        name: "CoCreateStateDeclarations",
-        types: ["attributes"],
-        callback: ({ target, attributeName, oldValue }) => {
-            if (attributeName === "set-data" || attributeName === "state-set-data") {
-                if (target.id || originals.has(target) || queryMembers.size) scheduleRestore(target);
-            }
-            if (attributeName === "template") {
-                initializeElement(target);
-                for (const element of target.querySelectorAll("*")) {
-                    initializeElement(element);
-                    if (queryMembers.size) scheduleRestore(element);
-                }
-                if (queryMembers.size) scheduleRestore(target);
-            }
-            if (attributeName === "id" && oldValue !== target.id) {
-                const state = read();
-                if ((oldValue && Object.hasOwn(state, oldValue)) ||
-                    (target.id && Object.hasOwn(state, target.id))) {
-                    scheduleRestore(target);
-                }
-            }
-            scheduleRestore();
-        }
-    });
-    await restore();
-    syncVisible();
+	if (initialized) return;
+	initialized = true;
+	sessionStorage.setItem("state", JSON.stringify(read()));
+	if (history.state?.title !== undefined) document.title = history.state.title;
+	if (!Array.isArray(history.state?.sessionState) || history.state.url !== location.href ||
+		JSON.stringify(history.state.sessionState) !== sessionStorage.getItem("state")) {
+		history.replaceState({ ...history.state, ...snapshot(history.state?.interaction) }, "", location.href);
+	}
+	window.addEventListener("popstate", event => pop(event).catch(console.error));
+	const syncVisible = () => { if (document.visibilityState !== "hidden") void sync().catch(console.error); };
+	window.addEventListener("pageshow", syncVisible);
+	window.addEventListener("focus", syncVisible);
+	document.addEventListener("visibilitychange", syncVisible);
+	matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => sync().catch(console.error));
+	navigator.serviceWorker?.addEventListener("controllerchange", () => { void sync().catch(console.error); });
+	events.initPrefix({ state: { events: ["click"], execute: persist } });
+	Observer.init({
+		name: "CoCreateState",
+		types: ["addedNodes", "attributes"],
+		attributeFilter: ["id", "set-data", "state-set-data", "template"],
+		callback: ({ target, type, attributeName }) => {
+			if (type === "addedNodes" || attributeName === "id" || attributeName === "set-data" ||
+				attributeName === "state-set-data" || attributeName === "template") restoreAdded(target);
+		}
+	});
+	await restore();
+	syncVisible();
 }
 
 void init().catch(console.error);
