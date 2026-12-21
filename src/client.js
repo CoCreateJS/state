@@ -183,7 +183,7 @@ function persist(declaration, { event, declarations, assignments }) {
 		interaction = { id: ++nextInteraction, recorded: false, generation: historyGeneration, declarations: [], timer: 0 };
 		if (event && typeof event === "object") interactions.set(event, interaction);
 	}
-	captureOriginals(declarations, assignments, [...read(), ...interaction.declarations]);
+	captureOriginals(declarations, assignments, interaction.declarations);
 	merge(interaction.declarations, declarations);
 	clearTimeout(interaction.timer);
 	pending.add(interaction);
@@ -229,7 +229,7 @@ async function setState(updates, { title = document.title, url = location.href, 
 				});
 			}
 			if (ops.length) {
-				additions.push({ name: "state", ...(query ? { query } : { controls: [control] }), toggle: false, ops: ops.map(operation => [...operation]) });
+				additions.push({ name: "state", ...(query ? { query } : { controls: [control] }), toggle: false, ops });
 				changed = true;
 			}
 		}
