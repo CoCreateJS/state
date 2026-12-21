@@ -5,6 +5,8 @@ import { queryElements } from "@cocreate/utils/browser";
 const { sessionStorage } = window;
 const history = window.history;
 const interactions = new WeakMap();
+const pending = new Set();
+const persistenceDelay = 50;
 const safe = key => typeof key === "string" && !!key && !["__proto__", "constructor", "prototype"].includes(key.toLowerCase());
 const read = () => {
 	try {
@@ -19,6 +21,8 @@ const read = () => {
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
 const snapshot = (state = read(), interaction) => ({ sessionState: state, title: document.title, url: location.href, interaction });
 let nextInteraction = Number(history.state?.interaction) || 0;
+let historyGeneration = 0;
+let navigationTime = 0;
 
 function merge(state, declarations) {
 	for (const declaration of declarations) {
@@ -82,8 +86,24 @@ async function restore(state = read(), elements) {
 
 function persist(declaration, { event, declarations }) {
 	if (!declarations.length) return;
-	const state = merge(read(), declarations);
-	save(state, { title: declaration.title || document.title, event });
+	let interaction = event && typeof event === "object" ? interactions.get(event) : undefined;
+	if ((interaction && interaction.generation !== historyGeneration) || (event?.timeStamp < navigationTime)) {
+		void restore().catch(console.error);
+		return;
+	}
+	if (!interaction) {
+		interaction = { id: ++nextInteraction, recorded: false, generation: historyGeneration, declarations: [], timer: 0 };
+		if (event && typeof event === "object") interactions.set(event, interaction);
+	}
+	merge(interaction.declarations, declarations);
+	clearTimeout(interaction.timer);
+	pending.add(interaction);
+	interaction.timer = setTimeout(() => {
+		pending.delete(interaction);
+		interaction.timer = 0;
+		if (interaction.generation !== historyGeneration) return;
+		save(merge(read(), interaction.declarations), { title: declaration.title || document.title, event });
+	}, persistenceDelay);
 }
 
 async function setState(updates, { title = document.title, url = location.href, replace = false } = {}) {
@@ -120,6 +140,10 @@ async function setState(updates, { title = document.title, url = location.href, 
 }
 
 async function pop(event) {
+	historyGeneration++;
+	navigationTime = event.timeStamp ?? performance.now();
+	for (const interaction of pending) clearTimeout(interaction.timer);
+	pending.clear();
 	if (!event.state) return;
 	const state = Array.isArray(event.state.sessionState) ? event.state.sessionState : [];
 	sessionStorage.setItem("state", JSON.stringify(state));
