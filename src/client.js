@@ -149,7 +149,7 @@ function resolve(declaration) {
 	return [];
 }
 
-async function execute(declaration, elements, assignments = [], isActive = () => true) {
+async function execute(declaration, elements, assignments, isActive) {
 	if (!isActive()) return;
 	const targets = (elements
 		? elements.filter(element => !Array.isArray(declaration.controls) || declaration.controls.includes(element.id))
@@ -159,13 +159,13 @@ async function execute(declaration, elements, assignments = [], isActive = () =>
 	await events.execute(executable, { destinations: targets, assignments, isActive });
 }
 
-async function restore(state = read(), elements, isActive = () => true) {
+async function restore(state, isActive) {
 	let changed = false;
 	for (const declaration of state) {
 		const assignments = [];
-		await execute(declaration, elements, assignments, isActive);
+		await execute(declaration, undefined, assignments, isActive);
 		if (!isActive()) return false;
-		changed = merge(state, [declaration], assignments, state) || changed;
+		if (assignments.length) changed = merge(state, [declaration], assignments, state) || changed;
 	}
 	return changed;
 }
@@ -186,7 +186,10 @@ function persist(declaration, { event, declarations, assignments }) {
 	if (!declarations.length) return;
 	const nativeEvent = event && typeof event === "object" ? event : undefined;
 	if (nativeEvent?.timeStamp < navigationTime) {
-		void enqueueStateWork(isActive => restore(read(), undefined, isActive));
+		void enqueueStateWork(async isActive => {
+			const state = read();
+			if (await restore(state, isActive) && isActive()) replaceSnapshot(state);
+		});
 		return;
 	}
 	if (active && (!nativeEvent || active.event !== nativeEvent)) flush(active);
@@ -269,7 +272,7 @@ async function popNow(event, isActive) {
 	if (event.state.title !== undefined) document.title = event.state.title;
 	await restoreMissing(previousState, state, isActive);
 	if (!isActive()) return;
-	const changed = await restore(state, undefined, isActive);
+	const changed = await restore(state, isActive);
 	if (!isActive()) return;
 	if (changed) replaceSnapshot(state);
 	else void sync().catch(console.error);
@@ -308,7 +311,7 @@ async function init(isActive) {
 		JSON.stringify(history.state.sessionState) !== serialized) {
 		history.replaceState({ ...history.state, ...snapshot(state) }, "", location.href);
 	}
-	window.addEventListener("popstate", event => pop(event).catch(console.error));
+	window.addEventListener("popstate", pop);
 	const syncVisible = () => { if (document.visibilityState !== "hidden") void sync().catch(console.error); };
 	window.addEventListener("pageshow", syncVisible);
 	window.addEventListener("focus", syncVisible);
@@ -322,16 +325,16 @@ async function init(isActive) {
 		attributeFilter: ["id", "set-data", "state-set-data", "template"],
 		callback: ({ target, type, attributeName }) => {
 			if (type === "addedNodes" || attributeName === "id" || attributeName === "set-data" ||
-				attributeName === "state-set-data" || attributeName === "template") restoreAdded(target).catch(console.error);
+				attributeName === "state-set-data" || attributeName === "template") void restoreAdded(target);
 		}
 	});
-	const changed = await restore(state, undefined, isActive);
+	const changed = await restore(state, isActive);
 	if (!isActive()) return;
 	if (changed) replaceSnapshot(state);
 	syncVisible();
 }
 
-void enqueueStateWork(init).catch(console.error);
+void enqueueStateWork(init);
 
 export { setState };
 export default { setState };
