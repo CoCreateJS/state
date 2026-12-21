@@ -116,8 +116,8 @@ function save(state, { title = document.title, url = location.href } = {}) {
 	void sync().catch(console.error);
 }
 
-function replaceSnapshot(state, persist = true) {
-	if (persist) sessionStorage.setItem("state", JSON.stringify(state));
+function replaceSnapshot(state) {
+	sessionStorage.setItem("state", JSON.stringify(state));
 	history.replaceState({ ...history.state, ...snapshot(state) }, "", location.href);
 	void sync().catch(console.error);
 }
@@ -254,11 +254,13 @@ async function restoreAdded(root) {
 	for (const declaration of state) {
 		const targets = typeof declaration.query === "string"
 			? queryElements({ element: document, selector: declaration.query }).filter(element => element === root || root.contains(element))
-			: elements;
+			: Array.isArray(declaration.controls)
+				? elements.filter(element => declaration.controls.includes(element.id))
+				: elements;
 		if (!targets.length) continue;
 		const assignments = [];
 		await execute(declaration, targets, assignments);
-		changed = merge(state, [declaration], assignments, state) || changed;
+		if (assignments.length) changed = merge(state, [declaration], assignments, state) || changed;
 	}
 	if (changed) replaceSnapshot(state);
 }
