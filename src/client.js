@@ -15,10 +15,13 @@ const read = () => {
 			? state.filter(declaration => declaration && typeof declaration.name === "string" && Array.isArray(declaration.ops))
 				.map(declaration => ({ ...declaration, ops: declaration.ops.filter(operation => Array.isArray(operation) && safe(operation[0])) }))
 				.filter(declaration => declaration.ops.length)
+				.flatMap(declaration => Array.isArray(declaration.controls)
+					? declaration.controls.map(id => ({ ...declaration, controls: [id] }))
+					: [declaration])
 			: [];
 	} catch { return []; }
 };
-const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
+const eligible = element => element.getAttribute?.("state-set-data") !== "false";
 const snapshot = (state = read(), interaction) => ({ sessionState: state, title: document.title, url: location.href, interaction });
 let nextInteraction = Number(history.state?.interaction) || 0;
 let historyGeneration = 0;
@@ -27,17 +30,19 @@ let navigationTime = 0;
 function merge(state, declarations) {
 	for (const declaration of declarations) {
 		if (!declaration || typeof declaration.name !== "string" || !Array.isArray(declaration.ops)) continue;
+		const operations = declaration.ops.filter(operation => Array.isArray(operation) && safe(operation[0]));
+		if (!operations.length) continue;
 		let current = state.find(item => item.name === declaration.name && item.toggle === declaration.toggle &&
-			item.query === declaration.query && JSON.stringify(item.controls) === JSON.stringify(declaration.controls));
+			item.query === declaration.query && (!item.controls && !declaration.controls ||
+				Array.isArray(item.controls) && Array.isArray(declaration.controls) && item.controls.length === declaration.controls.length &&
+				item.controls.every((id, index) => id === declaration.controls[index])));
 		if (!current) state.push(current = { ...declaration, ops: [] });
-		for (const operation of declaration.ops) {
-			if (!Array.isArray(operation) || !safe(operation[0])) continue;
+		for (const operation of operations) {
 			const index = current.ops.findIndex(([key]) => key === operation[0]);
 			if (index < 0) current.ops.push(operation);
 			else current.ops[index] = operation;
 		}
 	}
-	return state.filter(declaration => declaration.ops.length);
 }
 
 function save(state, { title = document.title, url = location.href, event } = {}) {
@@ -74,7 +79,7 @@ function resolve(declaration) {
 
 async function execute(declaration, elements) {
 	const targets = (elements
-		? [...elements].filter(element => declaration.controls?.includes(element.id))
+		? elements.filter(element => !Array.isArray(declaration.controls) || declaration.controls.includes(element.id))
 		: resolve(declaration)).filter(eligible);
 	if (!targets.length) return;
 	await events.execute(declaration, { destinations: targets });
@@ -102,7 +107,9 @@ function persist(declaration, { event, declarations }) {
 		pending.delete(interaction);
 		interaction.timer = 0;
 		if (interaction.generation !== historyGeneration) return;
-		save(merge(read(), interaction.declarations), { title: declaration.title || document.title, event });
+		const state = read();
+		merge(state, interaction.declarations);
+		save(state, { title: declaration.title || document.title, event });
 	}, persistenceDelay);
 }
 
@@ -114,28 +121,37 @@ async function setState(updates, { title = document.title, url = location.href, 
 	for (const [destination, data] of Object.entries(updates)) {
 		if (!safe(destination) || !data || typeof data !== "object" || Array.isArray(data)) continue;
 		const query = destination.startsWith("$document") ? destination : undefined;
-		const controls = query ? undefined : [...new Set(destination.split(",").map(id => id.trim()).filter(Boolean))];
+		const controls = query ? [undefined] : [...new Set(destination.split(",").map(id => id.trim()).filter(Boolean))];
 		if (!query && !controls.length) continue;
-		const matches = declaration => query ? declaration.query === query : declaration.controls?.some(id => controls.includes(id));
-		if (replace) state = state.filter(declaration => !matches(declaration));
 		const { $unset, ...values } = data;
 		const unset = new Set(Array.isArray($unset) ? $unset : typeof $unset === "string" ? $unset.split(",").map(key => key.trim()) : []);
-		if (unset.size) {
-			state = state.map(declaration => matches(declaration)
-				? { ...declaration, ops: declaration.ops.filter(([key]) => !unset.has(key)) }
-				: declaration).filter(declaration => declaration.ops.length);
-			changed = true;
-		}
 		const ops = Object.entries(values).filter(([key]) => safe(key)).map(([key, value]) => [key, value, "value"]);
-		if (ops.length) {
-			const declaration = { name: "state", ...(query ? { query } : { controls }), toggle: false, ops };
-			additions.push(declaration);
-			changed = true;
+		for (const control of controls) {
+			const matches = declaration => query ? declaration.query === query : declaration.controls?.includes(control);
+			if (replace) {
+				const previousLength = state.length;
+				state = state.filter(declaration => !matches(declaration));
+				changed ||= state.length !== previousLength;
+			}
+			if (unset.size) {
+				state = state.flatMap(declaration => {
+					if (!matches(declaration)) return [declaration];
+					const remaining = declaration.ops.filter(([key]) => !unset.has(key));
+					if (remaining.length === declaration.ops.length) return [declaration];
+					changed = true;
+					return remaining.length ? [{ ...declaration, ops: remaining }] : [];
+				});
+			}
+			if (ops.length) {
+				additions.push({ name: "state", ...(query ? { query } : { controls: [control] }), toggle: false, ops });
+				changed = true;
+			}
 		}
 	}
 	if (!changed) return false;
 	for (const declaration of additions) await execute(declaration);
-	save(merge(state, additions), { title, url });
+	merge(state, additions);
+	save(state, { title, url });
 	return true;
 }
 
@@ -154,9 +170,13 @@ async function pop(event) {
 
 function restoreAdded(root) {
 	if (root?.nodeType !== 1) return;
-	const elements = [root, ...root.querySelectorAll("[id]")].filter(element => element.id);
-	if (!elements.length) return;
-	void restore(read(), new Set(elements)).catch(console.error);
+	const elements = [root, ...root.querySelectorAll("[id]")];
+	for (const declaration of read()) {
+		const targets = typeof declaration.query === "string"
+			? queryElements({ element: document, selector: declaration.query }).filter(element => element === root || root.contains(element))
+			: elements;
+		if (targets.length) void execute(declaration, targets).catch(console.error);
+	}
 }
 
 async function init() {
