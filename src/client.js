@@ -254,8 +254,12 @@ async function pop(event) {
 	else void sync().catch(console.error);
 }
 
-async function restoreAdded(root) {
-	if (root?.nodeType !== 1) return;
+function restoreAdded(root) {
+	return enqueueStateWork(() => restoreAddedNow(root));
+}
+
+async function restoreAddedNow(root) {
+	if (root?.nodeType !== 1 || !root.isConnected) return;
 	const elements = [root, ...root.querySelectorAll("[id]")];
 	const state = read();
 	let changed = false;
@@ -304,7 +308,7 @@ async function init() {
 	syncVisible();
 }
 
-void init().catch(console.error);
+void enqueueStateWork(init).catch(console.error);
 
 export { setState };
 export default { setState };
