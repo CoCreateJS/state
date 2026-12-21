@@ -168,9 +168,11 @@ function flush(batch) {
 	clearTimeout(persistTimer);
 	persistTimer = undefined;
 	active = undefined;
-	const state = read();
-	merge(state, batch.declarations, batch.assignments);
-	save(state, { title: batch.title });
+	void enqueueStateWork(() => {
+		const state = read();
+		merge(state, batch.declarations, batch.assignments);
+		save(state, { title: batch.title });
+	});
 }
 
 function persist(declaration, { event, declarations, assignments }) {
