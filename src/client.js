@@ -17,20 +17,15 @@ const read = () => {
 	} catch { return []; }
 };
 const eligible = element => !element.closest?.("[template]") && element.getAttribute?.("state-set-data") !== "false" && element.getAttribute?.("set-data") !== "false";
-const snapshot = interaction => ({ sessionState: read(), title: document.title, url: location.href, interaction });
+const snapshot = (state = read(), interaction) => ({ sessionState: state, title: document.title, url: location.href, interaction });
 let nextInteraction = Number(history.state?.interaction) || 0;
-let initialized = false;
-
-function signature(declaration) {
-	return JSON.stringify(Object.entries(declaration).filter(([key]) => key !== "ops").sort(([a], [b]) => a.localeCompare(b)));
-}
 
 function merge(state, declarations) {
-	const result = state.map(declaration => ({ ...declaration, ops: [...declaration.ops] }));
 	for (const declaration of declarations) {
 		if (!declaration || typeof declaration.name !== "string" || !Array.isArray(declaration.ops)) continue;
-		let current = result.find(item => signature(item) === signature(declaration));
-		if (!current) result.push(current = { ...declaration, ops: [] });
+		let current = state.find(item => item.name === declaration.name && item.toggle === declaration.toggle &&
+			item.query === declaration.query && JSON.stringify(item.controls) === JSON.stringify(declaration.controls));
+		if (!current) state.push(current = { ...declaration, ops: [] });
 		for (const operation of declaration.ops) {
 			if (!Array.isArray(operation) || !safe(operation[0])) continue;
 			const index = current.ops.findIndex(([key]) => key === operation[0]);
@@ -38,7 +33,7 @@ function merge(state, declarations) {
 			else current.ops[index] = operation;
 		}
 	}
-	return result.filter(declaration => declaration.ops.length);
+	return state.filter(declaration => declaration.ops.length);
 }
 
 function save(state, { title = document.title, url = location.href, event } = {}) {
@@ -49,12 +44,12 @@ function save(state, { title = document.title, url = location.href, event } = {}
 		interaction = interactions.get(event);
 		if (!interaction) interactions.set(event, interaction = { id: ++nextInteraction, recorded: false });
 	}
-	const entry = { ...snapshot(interaction?.id), url };
+	const entry = { ...snapshot(state, interaction?.id), url };
 	if (interaction && !interaction.recorded) {
 		history.pushState(entry, "", url);
 		interaction.recorded = true;
 	} else if (interaction && history.state?.interaction === interaction.id) history.replaceState(entry, "", url);
-	else if (interaction) history.replaceState({ ...snapshot(history.state?.interaction), url }, "", url);
+	else if (interaction) history.replaceState({ ...snapshot(state, history.state?.interaction), url }, "", url);
 	else history.pushState(entry, "", url);
 	void sync().catch(console.error);
 }
@@ -74,12 +69,11 @@ function resolve(declaration) {
 }
 
 async function execute(declaration, elements) {
-	const targets = resolve(declaration).filter(element => eligible(element) && (!elements || elements.has(element)));
+	const targets = (elements
+		? [...elements].filter(element => declaration.controls?.includes(element.id))
+		: resolve(declaration)).filter(eligible);
 	if (!targets.length) return;
-	if (Array.isArray(declaration.controls)) {
-		const controls = declaration.controls.filter(id => targets.includes(document.getElementById(id)));
-		await events.execute(controls.length === declaration.controls.length ? declaration : { ...declaration, controls });
-	} else await events.execute(declaration, { destinations: targets });
+	await events.execute(declaration, { destinations: targets });
 }
 
 async function restore(state = read(), elements) {
@@ -136,21 +130,17 @@ async function pop(event) {
 
 function restoreAdded(root) {
 	if (root?.nodeType !== 1) return;
-	const elements = [root, ...root.querySelectorAll("[id]")].filter(element => element.id && eligible(element));
+	const elements = [root, ...root.querySelectorAll("[id]")].filter(element => element.id);
 	if (!elements.length) return;
-	const ids = new Set(elements.map(element => element.id));
-	const state = read().filter(declaration => declaration.controls?.some(id => ids.has(id)));
-	void restore(state, new Set(elements)).catch(console.error);
+	void restore(read(), new Set(elements)).catch(console.error);
 }
 
 async function init() {
-	if (initialized) return;
-	initialized = true;
 	sessionStorage.setItem("state", JSON.stringify(read()));
 	if (history.state?.title !== undefined) document.title = history.state.title;
 	if (!Array.isArray(history.state?.sessionState) || history.state.url !== location.href ||
 		JSON.stringify(history.state.sessionState) !== sessionStorage.getItem("state")) {
-		history.replaceState({ ...history.state, ...snapshot(history.state?.interaction) }, "", location.href);
+		history.replaceState({ ...history.state, ...snapshot(read(), history.state?.interaction) }, "", location.href);
 	}
 	window.addEventListener("popstate", event => pop(event).catch(console.error));
 	const syncVisible = () => { if (document.visibilityState !== "hidden") void sync().catch(console.error); };
