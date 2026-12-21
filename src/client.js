@@ -190,7 +190,11 @@ function persist(declaration, { event, declarations, assignments }) {
 	persistTimer = setTimeout(() => flush(batch), persistenceDelay);
 }
 
-async function setState(updates, { title = document.title, url = location.href, replace = false } = {}) {
+function setState(updates, options) {
+	return enqueueStateWork(() => setStateNow(updates, options));
+}
+
+async function setStateNow(updates, { title = document.title, url = location.href, replace = false } = {}) {
 	if (!updates || typeof updates !== "object" || Array.isArray(updates)) return false;
 	const previousState = read();
 	let state = previousState;
