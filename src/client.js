@@ -42,8 +42,7 @@ const read = () => {
 	} catch { return []; }
 };
 const eligible = element => element.getAttribute?.("state-set-data") !== "false";
-const snapshot = (state = read()) => ({ sessionState: state, title: document.title, url: location.href });
-let historyGeneration = 0;
+const snapshot = state => ({ sessionState: state, title: document.title, url: location.href });
 let navigationTime = 0;
 
 const sameTarget = (left, right) => left.name === right.name && left.query === right.query &&
@@ -121,8 +120,8 @@ function save(state, { title = document.title, url = location.href } = {}) {
 	void sync().catch(console.error);
 }
 
-function replaceSnapshot(state) {
-	sessionStorage.setItem("state", JSON.stringify(state));
+function replaceSnapshot(state, persist = true) {
+	if (persist) sessionStorage.setItem("state", JSON.stringify(state));
 	history.replaceState({ ...history.state, ...snapshot(state) }, "", location.href);
 	void sync().catch(console.error);
 }
@@ -160,12 +159,11 @@ async function restore(state = read(), elements) {
 	return changed;
 }
 
-function flush(batch = active) {
+function flush(batch) {
 	if (!batch || batch !== active) return;
 	clearTimeout(persistTimer);
 	persistTimer = undefined;
 	active = undefined;
-	if (batch.generation !== historyGeneration) return;
 	const state = read();
 	captureOriginals(batch.declarations, batch.assignments, [...state, ...batch.declarations]);
 	merge(state, batch.declarations);
@@ -180,12 +178,13 @@ function persist(declaration, { event, declarations, assignments }) {
 		return;
 	}
 	if (active && (!nativeEvent || active.event !== nativeEvent)) flush(active);
-	if (!active) active = { event: nativeEvent, generation: historyGeneration, declarations: [], assignments: [] };
+	if (!active) active = { event: nativeEvent, declarations: [], assignments: [] };
 	active.declarations.push(...declarations);
 	active.assignments.push(...assignments);
 	active.title = declaration.title || document.title;
 	clearTimeout(persistTimer);
-	persistTimer = setTimeout(() => flush(), persistenceDelay);
+	const batch = active;
+	persistTimer = setTimeout(() => flush(batch), persistenceDelay);
 }
 
 async function setState(updates, { title = document.title, url = location.href, replace = false } = {}) {
@@ -238,7 +237,6 @@ async function setState(updates, { title = document.title, url = location.href, 
 }
 
 async function pop(event) {
-	historyGeneration++;
 	navigationTime = event.timeStamp ?? performance.now();
 	clearTimeout(persistTimer);
 	persistTimer = undefined;
@@ -250,7 +248,7 @@ async function pop(event) {
 	if (event.state.title !== undefined) document.title = event.state.title;
 	await restoreMissing(previousState, state);
 	const changed = await restore(state);
-	if (changed) replaceSnapshot(state);
+	if (changed) replaceSnapshot(state, false);
 	else void sync().catch(console.error);
 }
 
@@ -272,11 +270,13 @@ async function restoreAdded(root) {
 }
 
 async function init() {
-	sessionStorage.setItem("state", JSON.stringify(read()));
+	const state = read();
+	const serialized = JSON.stringify(state);
+	if (sessionStorage.getItem("state") !== serialized) sessionStorage.setItem("state", serialized);
 	if (history.state?.title !== undefined) document.title = history.state.title;
 	if (!Array.isArray(history.state?.sessionState) || history.state.url !== location.href ||
-		JSON.stringify(history.state.sessionState) !== sessionStorage.getItem("state")) {
-		history.replaceState({ ...history.state, ...snapshot(read()) }, "", location.href);
+		JSON.stringify(history.state.sessionState) !== serialized) {
+		history.replaceState({ ...history.state, ...snapshot(state) }, "", location.href);
 	}
 	window.addEventListener("popstate", event => pop(event).catch(console.error));
 	const syncVisible = () => { if (document.visibilityState !== "hidden") void sync().catch(console.error); };
@@ -295,7 +295,6 @@ async function init() {
 				attributeName === "state-set-data" || attributeName === "template") restoreAdded(target).catch(console.error);
 		}
 	});
-	const state = read();
 	const changed = await restore(state);
 	if (changed) replaceSnapshot(state);
 	syncVisible();

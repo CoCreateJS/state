@@ -89,8 +89,25 @@ try {
         const added = document.createElement('div'); added.setAttribute('data-query-target', ''); document.body.append(added);
         await wait(() => added.title === 'query-restored');
         const queryValue = added.title;
+        const rapidA = document.createElement('button');
+        rapidA.setAttribute('state-on', 'click');
+        rapidA.setAttribute('state-controls', 'rapid-a');
+        rapidA.setAttribute('state.title', 'rapid-one');
+        const rapidB = document.createElement('button');
+        rapidB.setAttribute('state-on', 'click');
+        rapidB.setAttribute('state-controls', 'rapid-b');
+        rapidB.setAttribute('state.title', 'rapid-two');
+        const rapidTargetA = document.createElement('div'); rapidTargetA.id = 'rapid-a';
+        const rapidTargetB = document.createElement('div'); rapidTargetB.id = 'rapid-b';
+        document.body.append(rapidTargetA, rapidTargetB, rapidA, rapidB);
+        await pause(20);
+        const rapidHistoryBase = history.length;
+        rapidA.click(); rapidB.click();
+        await wait(() => rapidTargetA.title === 'rapid-one' && rapidTargetB.title === 'rapid-two');
+        await pause(80);
+        const rapidHistoryDelta = history.length - rapidHistoryBase;
         return { first: first.map(item => item.controls), firstHistoryDelta, secondHistoryDelta, afterBack, restoredOriginals, afterForward, queryValue, writesAfterFirst, writesAfterSecond,
-            session: JSON.parse(sessionStorage.getItem('state')) };
+            rapidHistoryDelta, session: JSON.parse(sessionStorage.getItem('state')) };
     });
     await page.reload();
     await page.waitForTimeout(150);
@@ -104,6 +121,7 @@ try {
     assert.deepEqual(result.restoredOriginals, ['original-a', 'original-b']);
     assert.deepEqual(result.afterForward, ['two', 'one']);
     assert.equal(result.queryValue, 'query-restored', 'Observer restores query declarations on a later matching destination without an ID');
+    assert.equal(result.rapidHistoryDelta, 2, 'back-to-back native Events create separate history entries');
     assert.deepEqual(result.restoredReload, ['two', 'one']);
     assert.equal(result.session.some(item => Object.hasOwn(item, 'originals')), true);
     console.log('Current State browser regression:', JSON.stringify(result));
