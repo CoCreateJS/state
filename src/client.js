@@ -4,8 +4,8 @@ import { queryElements } from "@cocreate/utils/browser";
 
 const { sessionStorage } = window;
 const history = window.history;
-const interactions = new WeakMap();
-const pending = new Set();
+let active;
+let persistTimer;
 const persistenceDelay = 50;
 const safe = key => typeof key === "string" && !!key && !["__proto__", "constructor", "prototype"].includes(key.toLowerCase());
 const jsonSafe = (value, seen = new Set()) => {
@@ -42,8 +42,7 @@ const read = () => {
 	} catch { return []; }
 };
 const eligible = element => element.getAttribute?.("state-set-data") !== "false";
-const snapshot = (state = read(), interaction) => ({ sessionState: state, title: document.title, url: location.href, interaction });
-let nextInteraction = Number(history.state?.interaction) || 0;
+const snapshot = (state = read()) => ({ sessionState: state, title: document.title, url: location.href });
 let historyGeneration = 0;
 let navigationTime = 0;
 
@@ -115,27 +114,16 @@ async function restoreMissing(current, next) {
 	for (const declaration of declarations) await execute(declaration);
 }
 
-function save(state, { title = document.title, url = location.href, event } = {}) {
+function save(state, { title = document.title, url = location.href } = {}) {
 	sessionStorage.setItem("state", JSON.stringify(state));
 	document.title = title;
-	let interaction;
-	if (event && typeof event === "object") {
-		interaction = interactions.get(event);
-		if (!interaction) interactions.set(event, interaction = { id: ++nextInteraction, recorded: false });
-	}
-	const entry = { ...snapshot(state, interaction?.id), url };
-	if (interaction && !interaction.recorded) {
-		history.pushState(entry, "", url);
-		interaction.recorded = true;
-	} else if (interaction && history.state?.interaction === interaction.id) history.replaceState(entry, "", url);
-	else if (interaction) history.replaceState({ ...snapshot(state, history.state?.interaction), url }, "", url);
-	else history.pushState(entry, "", url);
+	history.pushState({ ...snapshot(state), url }, "", url);
 	void sync().catch(console.error);
 }
 
 function replaceSnapshot(state) {
 	sessionStorage.setItem("state", JSON.stringify(state));
-	history.replaceState({ ...history.state, ...snapshot(state, history.state?.interaction) }, "", location.href);
+	history.replaceState({ ...history.state, ...snapshot(state) }, "", location.href);
 	void sync().catch(console.error);
 }
 
@@ -172,29 +160,32 @@ async function restore(state = read(), elements) {
 	return changed;
 }
 
+function flush(batch = active) {
+	if (!batch || batch !== active) return;
+	clearTimeout(persistTimer);
+	persistTimer = undefined;
+	active = undefined;
+	if (batch.generation !== historyGeneration) return;
+	const state = read();
+	captureOriginals(batch.declarations, batch.assignments, [...state, ...batch.declarations]);
+	merge(state, batch.declarations);
+	save(state, { title: batch.title });
+}
+
 function persist(declaration, { event, declarations, assignments }) {
 	if (!declarations.length) return;
-	let interaction = event && typeof event === "object" ? interactions.get(event) : undefined;
-	if ((interaction && interaction.generation !== historyGeneration) || (event?.timeStamp < navigationTime)) {
+	const nativeEvent = event && typeof event === "object" ? event : undefined;
+	if (nativeEvent?.timeStamp < navigationTime) {
 		void restore().catch(console.error);
 		return;
 	}
-	if (!interaction) {
-		interaction = { id: ++nextInteraction, recorded: false, generation: historyGeneration, declarations: [], timer: 0 };
-		if (event && typeof event === "object") interactions.set(event, interaction);
-	}
-	captureOriginals(declarations, assignments, interaction.declarations);
-	merge(interaction.declarations, declarations);
-	clearTimeout(interaction.timer);
-	pending.add(interaction);
-	interaction.timer = setTimeout(() => {
-		pending.delete(interaction);
-		interaction.timer = 0;
-		if (interaction.generation !== historyGeneration) return;
-		const state = read();
-		merge(state, interaction.declarations);
-		save(state, { title: declaration.title || document.title, event });
-	}, persistenceDelay);
+	if (active && (!nativeEvent || active.event !== nativeEvent)) flush(active);
+	if (!active) active = { event: nativeEvent, generation: historyGeneration, declarations: [], assignments: [] };
+	active.declarations.push(...declarations);
+	active.assignments.push(...assignments);
+	active.title = declaration.title || document.title;
+	clearTimeout(persistTimer);
+	persistTimer = setTimeout(() => flush(), persistenceDelay);
 }
 
 async function setState(updates, { title = document.title, url = location.href, replace = false } = {}) {
@@ -249,8 +240,9 @@ async function setState(updates, { title = document.title, url = location.href, 
 async function pop(event) {
 	historyGeneration++;
 	navigationTime = event.timeStamp ?? performance.now();
-	for (const interaction of pending) clearTimeout(interaction.timer);
-	pending.clear();
+	clearTimeout(persistTimer);
+	persistTimer = undefined;
+	active = undefined;
 	if (!event.state) return;
 	const previousState = read();
 	const state = Array.isArray(event.state.sessionState) ? event.state.sessionState : [];
@@ -284,7 +276,7 @@ async function init() {
 	if (history.state?.title !== undefined) document.title = history.state.title;
 	if (!Array.isArray(history.state?.sessionState) || history.state.url !== location.href ||
 		JSON.stringify(history.state.sessionState) !== sessionStorage.getItem("state")) {
-		history.replaceState({ ...history.state, ...snapshot(read(), history.state?.interaction) }, "", location.href);
+		history.replaceState({ ...history.state, ...snapshot(read()) }, "", location.href);
 	}
 	window.addEventListener("popstate", event => pop(event).catch(console.error));
 	const syncVisible = () => { if (document.visibilityState !== "hidden") void sync().catch(console.error); };
