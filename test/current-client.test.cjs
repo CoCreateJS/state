@@ -42,6 +42,20 @@ test('partial updates and unset preserve unrelated destination declarations', as
     assert.equal(left.getAttribute('role'), 'main');
 });
 
+test('replacement restores removed assignments without changing other destinations', async () => {
+    const f = await ready();
+    const left = f.element('left'); const right = f.element('right');
+    f.attrs.set('left', left); f.attrs.set('right', right);
+    await f.api.setState({ left: { title: 'one', role: 'main' }, right: { title: 'two' } });
+    await f.api.setState({ left: { title: 'replacement' } }, { replace: true });
+    const state = JSON.parse(f.storage.get('state'));
+    assert.equal(left.getAttribute('title'), 'replacement');
+    assert.equal(left.getAttribute('role'), null);
+    assert.equal(right.getAttribute('title'), 'two');
+    assert.equal(state.some(item => item.controls?.[0] === 'right' && item.ops[0][1] === 'two'), true);
+    assert.deepEqual(state.find(item => item.controls?.[0] === 'left').ops, [['title', 'replacement', 'value']]);
+});
+
 test('empty assignment declarations do not create state or history entries', async () => {
     const f = await ready();
     assert.equal(await f.api.setState({ panel: {} }), false);

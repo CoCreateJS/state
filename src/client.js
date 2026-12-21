@@ -27,7 +27,6 @@ const packOriginal = value => {
 	} catch { return; }
 };
 const unpackOriginal = original => original?.undefined === true ? undefined : original?.value;
-const originalValues = (declaration, key) => declaration.originals?.find(([name]) => name === key)?.[1] || [];
 const read = () => {
 	try {
 		const state = JSON.parse(sessionStorage.getItem("state") || "[]");
@@ -49,49 +48,47 @@ const sameTarget = (left, right) => left.name === right.name && left.query === r
 	(!left.controls && !right.controls || Array.isArray(left.controls) && Array.isArray(right.controls) &&
 		left.controls.length === right.controls.length && left.controls.every((id, index) => id === right.controls[index]));
 
-function captureOriginals(declarations, assignments, current = []) {
-	let changed = false;
-	for (const declaration of declarations) {
-		for (const operation of declaration.ops) {
-			const previous = current.find(item => sameTarget(item, declaration));
-			const targets = [...originalValues(previous || declaration, operation[0])];
-			const matches = assignments.filter(assignment => assignment.key === operation[0] &&
-				(!declaration.controls || declaration.controls.includes(assignment.element?.id)));
-			for (const assignment of matches) {
-				const id = assignment.element?.id;
-				if (!id || targets.some(([targetId]) => targetId === id)) continue;
-				const original = packOriginal(assignment.previousValue);
-				if (original) targets.push([id, original]);
-			}
-			if (targets.length && targets.length !== originalValues(declaration, operation[0]).length) {
-				const existing = declaration.originals?.find(([key]) => key === operation[0]);
-				if (existing) existing[1] = targets;
-				else (declaration.originals ||= []).push([operation[0], targets]);
-				changed = true;
-			}
-		}
-	}
-	return changed;
-}
-
-function merge(state, declarations) {
+function merge(state, declarations, assignments = [], previousState = state) {
+	let captured = false;
 	for (const declaration of declarations) {
 		if (!declaration || typeof declaration.name !== "string" || !Array.isArray(declaration.ops)) continue;
-		const operations = declaration.ops.filter(operation => Array.isArray(operation) && safe(operation[0]));
-		if (!operations.length) continue;
-		let current = state.find(item => sameTarget(item, declaration) && item.toggle === declaration.toggle);
-		if (!current) state.push(current = { ...declaration, ops: [] });
-		for (const [key, targets] of declaration.originals || []) {
-			const existing = current.originals?.find(([name]) => name === key);
-			if (!existing) (current.originals ||= []).push([key, targets]);
-			else for (const [id, value] of targets) if (!existing[1].some(([targetId]) => targetId === id)) existing[1].push([id, value]);
+		let current, previous;
+		for (const item of state) {
+			if (!sameTarget(item, declaration)) continue;
+			previous ||= item;
+			if (item.toggle === declaration.toggle) { current = item; break; }
 		}
-		for (const operation of operations) {
+		if (previousState !== state) previous = previousState.find(item => sameTarget(item, declaration));
+		if (!current) {
+			state.push(current = { ...declaration, ops: [] });
+			if (previous?.originals) current.originals = previous.originals;
+		}
+		for (const operation of declaration.ops) {
+			if (!Array.isArray(operation) || !safe(operation[0])) continue;
+			const [key] = operation;
+			let originals = current.originals?.find(([name]) => name === key);
+			if (!originals) {
+				originals = previous?.originals?.find(([name]) => name === key);
+				if (originals) (current.originals ||= []).push(originals);
+			}
+			let targets = originals?.[1];
+			for (const assignment of assignments) {
+				if (assignment.key !== key || declaration.controls && !declaration.controls.includes(assignment.element?.id)) continue;
+				const id = assignment.element?.id;
+				if (!id || targets?.some(([targetId]) => targetId === id)) continue;
+				const original = packOriginal(assignment.previousValue);
+				if (!original) continue;
+				if (!targets) targets = [];
+				targets.push([id, original]);
+				captured = true;
+			}
+			if (targets && !originals) (current.originals ||= []).push(originals = [key, targets]);
 			const index = current.ops.findIndex(([key]) => key === operation[0]);
 			if (index < 0) current.ops.push(operation);
 			else current.ops[index] = operation;
 		}
 	}
+	return captured;
 }
 
 async function restoreMissing(current, next) {
@@ -99,10 +96,9 @@ async function restoreMissing(current, next) {
 	for (const declaration of current) {
 		for (const operation of declaration.ops) {
 			if (next.some(item => sameTarget(item, declaration) && item.ops.some(([key]) => key === operation[0]))) continue;
-			for (const [id, original] of originalValues(declaration, operation[0])) {
-				const destination = { name: declaration.name, controls: [id] };
-				const restore = declarations.find(item => sameTarget(item, destination)) ||
-					declarations[declarations.push({ ...destination, toggle: false, ops: [] }) - 1];
+			for (const [id, original] of declaration.originals?.find(([key]) => key === operation[0])?.[1] || []) {
+				let restore = declarations.find(item => item.name === declaration.name && item.controls[0] === id);
+				if (!restore) declarations.push(restore = { name: declaration.name, controls: [id], toggle: false, ops: [] });
 				const value = unpackOriginal(original);
 				restore.ops.push(value === null && !operation[0].startsWith("$")
 					? ["$removeAttribute", operation[0], "value"]
@@ -154,7 +150,7 @@ async function restore(state = read(), elements) {
 	for (const declaration of state) {
 		const assignments = [];
 		await execute(declaration, elements, assignments);
-		changed = captureOriginals([declaration], assignments, state) || changed;
+		changed = merge(state, [declaration], assignments, state) || changed;
 	}
 	return changed;
 }
@@ -165,8 +161,7 @@ function flush(batch) {
 	persistTimer = undefined;
 	active = undefined;
 	const state = read();
-	captureOriginals(batch.declarations, batch.assignments, [...state, ...batch.declarations]);
-	merge(state, batch.declarations);
+	merge(state, batch.declarations, batch.assignments);
 	save(state, { title: batch.title });
 }
 
@@ -228,9 +223,8 @@ async function setState(updates, { title = document.title, url = location.href, 
 	for (const declaration of additions) {
 		const assignments = [];
 		await execute(declaration, undefined, assignments);
-		captureOriginals([declaration], assignments, previousState);
+		merge(state, [declaration], assignments, previousState);
 	}
-	merge(state, additions);
 	await restoreMissing(previousState, state);
 	save(state, { title, url });
 	return true;
@@ -248,7 +242,7 @@ async function pop(event) {
 	if (event.state.title !== undefined) document.title = event.state.title;
 	await restoreMissing(previousState, state);
 	const changed = await restore(state);
-	if (changed) replaceSnapshot(state, false);
+	if (changed) replaceSnapshot(state);
 	else void sync().catch(console.error);
 }
 
@@ -264,7 +258,7 @@ async function restoreAdded(root) {
 		if (!targets.length) continue;
 		const assignments = [];
 		await execute(declaration, targets, assignments);
-		changed = captureOriginals([declaration], assignments, state) || changed;
+		changed = merge(state, [declaration], assignments, state) || changed;
 	}
 	if (changed) replaceSnapshot(state);
 }

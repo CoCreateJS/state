@@ -112,6 +112,26 @@ try {
     await page.reload();
     await page.waitForTimeout(150);
     result.restoredReload = await page.evaluate(() => [document.querySelector('#a').title, document.querySelector('#b').title]);
+    result.popMetadataSync = await page.evaluate(async () => {
+        const target = document.createElement('div');
+        target.id = 'pop-metadata-target';
+        target.title = 'before-pop';
+        document.body.append(target);
+        await new Promise(resolve => setTimeout(resolve, 30));
+        const declaration = { name: 'state', controls: [target.id], toggle: false,
+            ops: Array.from({ length: 10 }, (_, i) => [`data-pop-${i}`, `value-${i}`, 'value']) };
+        history.pushState({ sessionState: [declaration], title: document.title, url: location.href }, '', location.href);
+        const back = new Promise(resolve => addEventListener('popstate', resolve, { once: true }));
+        history.back(); await back;
+        const forward = new Promise(resolve => addEventListener('popstate', resolve, { once: true }));
+        history.forward(); await forward;
+        for (let i = 0; i < 100 && !JSON.parse(sessionStorage.getItem('state') || '[]')[0]?.originals; i++)
+            await new Promise(resolve => setTimeout(resolve, 5));
+        const stored = JSON.parse(sessionStorage.getItem('state') || '[]');
+        return { title: target.title, assignedCount: Array.from({ length: 10 }, (_, i) => target.getAttribute(`data-pop-${i}`)).filter(Boolean).length,
+            operationCount: stored[0]?.ops.length, originalCount: stored[0]?.originals?.length,
+            synchronized: JSON.stringify(stored) === JSON.stringify(history.state.sessionState) };
+    });
     assert.deepEqual(result.first, [['a'], ['b']]);
     assert.equal(result.firstHistoryDelta, 1, 'one native Event creates one history entry');
     assert.deepEqual(result.writesAfterFirst, { a: 1, b: 1 }, 'each native declaration applies once');
@@ -123,6 +143,7 @@ try {
     assert.equal(result.queryValue, 'query-restored', 'Observer restores query declarations on a later matching destination without an ID');
     assert.equal(result.rapidHistoryDelta, 2, 'back-to-back native Events create separate history entries');
     assert.deepEqual(result.restoredReload, ['two', 'one']);
+    assert.deepEqual(result.popMetadataSync, { title: 'before-pop', assignedCount: 10, operationCount: 10, originalCount: 10, synchronized: true });
     assert.equal(result.session.some(item => Object.hasOwn(item, 'originals')), true);
     console.log('Current State browser regression:', JSON.stringify(result));
 } finally {
