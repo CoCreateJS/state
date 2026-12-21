@@ -203,6 +203,7 @@ function persist(declaration, { event, declarations, assignments }) {
 }
 
 function setState(updates, options) {
+	if (active) flush(active);
 	return enqueueStateWork(isActive => setStateNow(updates, options, isActive));
 }
 
