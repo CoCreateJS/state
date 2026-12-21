@@ -47,7 +47,9 @@ let navigationTime = 0;
 let stateWork = Promise.resolve();
 
 function enqueueStateWork(work) {
-	const result = stateWork.then(work);
+	const navigation = navigationTime;
+	const isActive = () => navigation === navigationTime;
+	const result = stateWork.then(() => isActive() ? work(isActive) : false);
 	stateWork = result.catch(console.error);
 	return result;
 }
@@ -99,7 +101,7 @@ function merge(state, declarations, assignments = [], previousState = state) {
 	return captured;
 }
 
-async function restoreMissing(current, next) {
+async function restoreMissing(current, next, isActive) {
 	const declarations = [];
 	for (const declaration of current) {
 		for (const operation of declaration.ops) {
@@ -114,7 +116,10 @@ async function restoreMissing(current, next) {
 			}
 		}
 	}
-	for (const declaration of declarations) await execute(declaration);
+	for (const declaration of declarations) {
+		if (!isActive()) return;
+		await execute(declaration, undefined, [], isActive);
+	}
 }
 
 function save(state, { title = document.title, url = location.href } = {}) {
@@ -144,20 +149,22 @@ function resolve(declaration) {
 	return [];
 }
 
-async function execute(declaration, elements, assignments = []) {
+async function execute(declaration, elements, assignments = [], isActive = () => true) {
+	if (!isActive()) return;
 	const targets = (elements
 		? elements.filter(element => !Array.isArray(declaration.controls) || declaration.controls.includes(element.id))
 		: resolve(declaration)).filter(eligible);
 	if (!targets.length) return;
 	const { originals, ...executable } = declaration;
-	await events.execute(executable, { destinations: targets, assignments });
+	await events.execute(executable, { destinations: targets, assignments, isActive });
 }
 
-async function restore(state = read(), elements) {
+async function restore(state = read(), elements, isActive = () => true) {
 	let changed = false;
 	for (const declaration of state) {
 		const assignments = [];
-		await execute(declaration, elements, assignments);
+		await execute(declaration, elements, assignments, isActive);
+		if (!isActive()) return false;
 		changed = merge(state, [declaration], assignments, state) || changed;
 	}
 	return changed;
@@ -179,7 +186,7 @@ function persist(declaration, { event, declarations, assignments }) {
 	if (!declarations.length) return;
 	const nativeEvent = event && typeof event === "object" ? event : undefined;
 	if (nativeEvent?.timeStamp < navigationTime) {
-		void restore().catch(console.error);
+		void enqueueStateWork(isActive => restore(read(), undefined, isActive));
 		return;
 	}
 	if (active && (!nativeEvent || active.event !== nativeEvent)) flush(active);
@@ -193,10 +200,10 @@ function persist(declaration, { event, declarations, assignments }) {
 }
 
 function setState(updates, options) {
-	return enqueueStateWork(() => setStateNow(updates, options));
+	return enqueueStateWork(isActive => setStateNow(updates, options, isActive));
 }
 
-async function setStateNow(updates, { title = document.title, url = location.href, replace = false } = {}) {
+async function setStateNow(updates, { title = document.title, url = location.href, replace = false } = {}, isActive) {
 	if (!updates || typeof updates !== "object" || Array.isArray(updates)) return false;
 	const previousState = read();
 	let state = previousState;
@@ -236,35 +243,43 @@ async function setStateNow(updates, { title = document.title, url = location.hre
 	if (!changed) return false;
 	for (const declaration of additions) {
 		const assignments = [];
-		await execute(declaration, undefined, assignments);
+		await execute(declaration, undefined, assignments, isActive);
+		if (!isActive()) return false;
 		merge(state, [declaration], assignments, previousState);
 	}
-	await restoreMissing(previousState, state);
+	await restoreMissing(previousState, state, isActive);
+	if (!isActive()) return false;
 	save(state, { title, url });
 	return true;
 }
 
-async function pop(event) {
+function pop(event) {
 	navigationTime = event.timeStamp ?? performance.now();
 	clearTimeout(persistTimer);
 	persistTimer = undefined;
 	active = undefined;
+	return enqueueStateWork(isActive => popNow(event, isActive));
+}
+
+async function popNow(event, isActive) {
 	if (!event.state) return;
 	const previousState = read();
 	const state = Array.isArray(event.state.sessionState) ? event.state.sessionState : [];
 	sessionStorage.setItem("state", JSON.stringify(state));
 	if (event.state.title !== undefined) document.title = event.state.title;
-	await restoreMissing(previousState, state);
-	const changed = await restore(state);
+	await restoreMissing(previousState, state, isActive);
+	if (!isActive()) return;
+	const changed = await restore(state, undefined, isActive);
+	if (!isActive()) return;
 	if (changed) replaceSnapshot(state);
 	else void sync().catch(console.error);
 }
 
 function restoreAdded(root) {
-	return enqueueStateWork(() => restoreAddedNow(root));
+	return enqueueStateWork(isActive => restoreAddedNow(root, isActive));
 }
 
-async function restoreAddedNow(root) {
+async function restoreAddedNow(root, isActive) {
 	if (root?.nodeType !== 1 || !root.isConnected) return;
 	const elements = [root, ...root.querySelectorAll("[id]")];
 	const state = read();
@@ -277,13 +292,14 @@ async function restoreAddedNow(root) {
 				: elements;
 		if (!targets.length) continue;
 		const assignments = [];
-		await execute(declaration, targets, assignments);
+		await execute(declaration, targets, assignments, isActive);
+		if (!isActive()) return;
 		if (assignments.length) changed = merge(state, [declaration], assignments, state) || changed;
 	}
 	if (changed) replaceSnapshot(state);
 }
 
-async function init() {
+async function init(isActive) {
 	const state = read();
 	const serialized = JSON.stringify(state);
 	if (sessionStorage.getItem("state") !== serialized) sessionStorage.setItem("state", serialized);
@@ -309,7 +325,8 @@ async function init() {
 				attributeName === "state-set-data" || attributeName === "template") restoreAdded(target).catch(console.error);
 		}
 	});
-	const changed = await restore(state);
+	const changed = await restore(state, undefined, isActive);
+	if (!isActive()) return;
 	if (changed) replaceSnapshot(state);
 	syncVisible();
 }
