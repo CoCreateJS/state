@@ -324,7 +324,8 @@ async function init(isActive) {
 		name: "CoCreateState",
 		types: ["addedNodes", "attributes"],
 		attributeFilter: ["id", "set-data", "state-set-data", "template"],
-		callback: ({ target, type, attributeName }) => {
+		callback: ({ target, type, attributeName, oldValue }) => {
+			if (type === "attributes" && oldValue === target.getAttribute(attributeName)) return;
 			if (type === "addedNodes" || attributeName === "id" || attributeName === "set-data" ||
 				attributeName === "state-set-data" || attributeName === "template") void restoreAdded(target);
 		}
