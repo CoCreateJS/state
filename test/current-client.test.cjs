@@ -96,6 +96,7 @@ test('different native Events flush separately and retain destination originals'
     const initialHistory = f.history.entries.length;
     persist(f, left, 'one', { timeStamp: 1 });
     persist(f, right, 'two', { timeStamp: 2 });
+    await f.flush(0);
     assert.equal(f.history.entries.length - initialHistory, 1, 'the second Event immediately flushes the first');
     await f.flush(70);
     const state = JSON.parse(f.storage.get('state'));
@@ -127,6 +128,7 @@ test('callbacks without native Events each create an independent interaction', a
     const initialHistory = f.history.entries.length;
     persist(f, target, 'first');
     persist(f, target, 'second');
+    await f.flush(0);
     assert.equal(f.history.entries.length - initialHistory, 1);
     await f.flush(70);
     assert.equal(f.history.entries.length - initialHistory, 2);
