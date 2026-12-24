@@ -19,6 +19,7 @@
 import Http from 'node:http';
 import Https from 'node:https';
 import { exec } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { dotNotationToObject } from '@cocreate/utils';
 const matchesDestination = (target, id) => target === undefined ||
     (id != null && (Array.isArray(target) ? target : [target]).some(value =>
@@ -26,12 +27,14 @@ const matchesDestination = (target, id) => target === undefined ||
 
 let server = null;
 let fallbackServers = new Map();
+let fallbackAnnounced = false;
 
 function closeFallbackServers() {
     for (const listener of fallbackServers.values()) {
         if (listener.listening) listener.close();
     }
     fallbackServers.clear();
+    fallbackAnnounced = false;
 }
 
 const defaults = {
@@ -40,6 +43,38 @@ const defaults = {
     enabled: true
 };
 let stateConfig = { ...defaults };
+
+/** Replace a prior primary before this process starts its network services. */
+async function claimPrimaryProcess(serverInstance) {
+    const isPrimary = serverInstance?.isPrimary ?? true;
+    if (!isPrimary) return;
+
+    const config = serverInstance.config;
+    const previousPid = Number(config?.get?.('PID'));
+    if (Number.isInteger(previousPid) && previousPid > 0 && previousPid !== process.pid) {
+        let stopped = false;
+        try { process.kill(previousPid, 'SIGTERM'); }
+        catch (error) { if (error.code === 'ESRCH') stopped = true; else throw error; }
+
+        for (let elapsed = 0; !stopped && elapsed < 20000; elapsed += 100) {
+            try { process.kill(previousPid, 0); }
+            catch (error) { if (error.code === 'ESRCH') stopped = true; else throw error; }
+            if (!stopped) await delay(100);
+        }
+        if (!stopped) {
+            try { process.kill(previousPid, 'SIGKILL'); }
+            catch (error) { if (error.code === 'ESRCH') stopped = true; else throw error; }
+            for (let elapsed = 0; !stopped && elapsed < 5000; elapsed += 100) {
+                try { process.kill(previousPid, 0); }
+                catch (error) { if (error.code === 'ESRCH') stopped = true; else throw error; }
+                if (!stopped) await delay(100);
+            }
+        }
+        if (!stopped) throw new Error(`Previous server process ${previousPid} did not stop.`);
+    }
+
+    config.set('PID', process.pid);
+}
 
 /** Give process-owned services a bounded cleanup window before this process exits. */
 export function runShutdownHandlers(reason) {
@@ -665,47 +700,68 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
         }
     }
 
-    // Publish stopped state unless the server already has a failed/terminating outcome.
-    await save('stopped');
-
-    // Step 1: Execute primary drain
-    await drain(true, true);
-
     let finalizing;
     const finalizeShutdown = () => {
         if (finalizing) return finalizing;
         finalizing = (async () => {
-            if (server.state?.primaryShutdownTimeout) {
-                clearTimeout(server.state.primaryShutdownTimeout);
-                server.state.primaryShutdownTimeout = null;
+            try {
+                // In single-process mode consumers such as AI live on the primary.
+                if (server.isWorker) await runShutdownHandlers(reason);
+                const remaining = shutdownDeadline - Date.now();
+                if (remaining > 0) {
+                    try { await server.repository?.stop(reason, { timeoutMs: remaining }); }
+                    catch { console.error('[@cocreate/state] Repository shutdown checkpoint failed or timed out.'); }
+                }
+                await save('stopped');
+            } finally {
+                if (server.state?.primaryShutdownTimeout) {
+                    clearTimeout(server.state.primaryShutdownTimeout);
+                    server.state.primaryShutdownTimeout = null;
+                }
             }
-            // In single-process mode consumers such as AI live on the primary.
-            if (server.isWorker) await runShutdownHandlers(reason);
-            const remaining = shutdownDeadline - Date.now();
-            if (remaining > 0) {
-                try { await server.repository?.stop(reason, { timeoutMs: remaining }); }
-                catch { console.error('[@cocreate/state] Repository shutdown checkpoint failed or timed out.'); }
-            }
-            await save('stopped');
         })();
         return finalizing;
     };
 
     if (server.state) server.state.finalizeShutdown = finalizeShutdown;
 
-    // Step 3: Safety timeout
+    // Start the deadline before DB writes or drains; either can stall while listeners remain open.
     if (server.state) {
         server.state.primaryShutdownTimeout = setTimeout(async () => {
             console.error(`[@cocreate/state] [PRIMARY] Shutdown Timeout exceeded (${stateConfig.shutdownTimeoutMs / 1000}s). Forcing process exit.`);
-            await finalizeShutdown();
-            if (typeof completionCallback === 'function') completionCallback();
-            else process.exit(1);
+            closeFallbackServers();
+            if (server.isWorker) {
+                void runShutdownHandlers(reason).finally(() => {
+                    if (typeof completionCallback === 'function') completionCallback();
+                    else process.exit(1);
+                });
+                setTimeout(() => process.exit(1), 5000).unref?.();
+            } else {
+                for (const worker of server.workers?.values?.() || []) worker.process?.kill?.('SIGKILL');
+                if (typeof completionCallback === 'function') completionCallback();
+                else process.exit(1);
+            }
         }, stateConfig.shutdownTimeoutMs);
+    }
+
+    // Step 1: Execute primary drain
+    try { await drain(true, true); }
+    catch (error) { console.error('[@cocreate/state] Failed to drain during shutdown:', error.message); }
+
+    // Single-process services must release their listeners before DB state writes can delay shutdown.
+    if (server.isWorker) {
+        try { await runShutdownHandlers(reason); }
+        catch (error) { console.error('[@cocreate/state] Failed to stop local services during shutdown:', error.message); }
     }
 
     // Native cluster worker handles deliver SIGTERM; each worker's process
     // signal handler runs its bounded State shutdown lifecycle.
-    server.workers?.clear?.();
+    try { server.workers?.clear?.(); }
+    catch (error) { console.error('[@cocreate/state] Failed to stop workers during shutdown:', error.message); }
+
+    // Persist after listener shutdown begins so storage failures cannot hold ports open.
+    try { await save('stopped'); }
+    catch (error) { console.error('[@cocreate/state] Failed to publish shutdown state:', error.message); }
     
     if (server.workers && server.workers.size === 0) {
         console.log("[@cocreate/state] [PRIMARY] No active workers detected. Concluding shutdown.");
@@ -756,10 +812,19 @@ export function evaluatePrimaryFallback() {
                     ? Https.createServer(server.tls.createHttpsOptions(server), handleFallback)
                     : Http.createServer(handleFallback);
                 fallbackServers.set(port, listener);
+                listener.once('listening', () => {
+                    if (fallbackAnnounced) return;
+                    fallbackAnnounced = true;
+                    console.log(`[@cocreate/state] [PRIMARY] All workers cordoned/down. Primary fallback active (500 mode).`);
+                });
+                listener.on('error', error => {
+                    const reason = error.code === 'EADDRINUSE'
+                        ? `port ${port} is already in use; leaving the existing listener untouched`
+                        : `port ${port}: ${error.message}`;
+                    console.error(`[@cocreate/state] [PRIMARY] Could not bind fallback listener: ${reason}`);
+                });
                 listener.listen(port, BIND_IP);
             }
-            
-            console.log(`[@cocreate/state] [PRIMARY] All workers cordoned/down. Primary fallback active (500 mode).`);
         }
     } else {
         if (fallbackServers.size) {
@@ -796,6 +861,7 @@ async function handleWorkersReady() {
  */
 export async function init(serverInstance) {
     server = serverInstance;
+    await claimPrimaryProcess(server);
 
     await loadStateConfig();
 
