@@ -21,7 +21,7 @@
     "start": "webpack --config webpack.config.js",
     "build": "webpack --mode=production --config webpack.config.js",
     "dev": "webpack --config webpack.config.js --watch",
-    "test": "node --test test/current-client.test.cjs",
+    "test": "node --test test/current-client.test.cjs test/worker-port-reclaim.test.mjs",
     "test:browser": "node test/current-client.browser.mjs"
   },
   "repository": {

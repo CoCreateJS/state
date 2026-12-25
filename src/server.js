@@ -18,6 +18,7 @@
 
 import Http from 'node:http';
 import Https from 'node:https';
+import Net from 'node:net';
 import { exec } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dotNotationToObject } from '@cocreate/utils';
@@ -74,6 +75,86 @@ async function claimPrimaryProcess(serverInstance) {
     }
 
     config.set('PID', process.pid);
+}
+
+function portAvailable(port) {
+    return new Promise((resolve, reject) => {
+        const listener = Net.createServer();
+        listener.once('error', error => {
+            if (error.code === 'EADDRINUSE') resolve(false);
+            else reject(error);
+        });
+        listener.listen(port, '0.0.0.0', () => {
+            listener.close(error => error ? reject(error) : resolve(true));
+        });
+    });
+}
+
+async function processExists(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        if (error.code === 'ESRCH') return false;
+        throw error;
+    }
+}
+
+async function stopPreviousWorker(pid, workerId) {
+    if (!await processExists(pid)) return;
+    try { process.kill(pid, 'SIGTERM'); }
+    catch (error) { if (error.code === 'ESRCH') return; else throw error; }
+
+    for (let elapsed = 0; elapsed < 20000; elapsed += 100) {
+        if (!await processExists(pid)) return;
+        await delay(100);
+    }
+    try { process.kill(pid, 'SIGKILL'); }
+    catch (error) { if (error.code === 'ESRCH') return; else throw error; }
+    for (let elapsed = 0; elapsed < 5000; elapsed += 100) {
+        if (!await processExists(pid)) return;
+        await delay(100);
+    }
+    throw new Error(`Previous worker ${workerId} process ${pid} did not stop.`);
+}
+
+async function reclaimWorkerPorts(serverInstance, savedServer) {
+    const workers = Object.entries(savedServer || {})
+        .map(([key, worker]) => ({ match: key.match(/^worker([1-9]\d*)$/), worker }))
+        .filter(entry => entry.match && entry.worker && typeof entry.worker === 'object')
+        .map(({ match, worker }) => ({ workerId: Number(match[1]), worker }));
+    if (!workers.length) return;
+
+    const ports = serverInstance.ports || serverInstance.config?.get?.('ports') || {};
+    const basePort = Number(savedServer.ports?.workerBase ?? ports.workerBase ?? 8000);
+    if (!Number.isInteger(basePort) || basePort < 1 || basePort > 65535) {
+        throw new RangeError(`Invalid worker port base: ${basePort}`);
+    }
+
+    const singleProcess = Number(savedServer.totalWorkers) === 0;
+    const expectedPorts = new Set();
+    const activeWorkers = [];
+    for (const { workerId: storedWorkerId, worker } of workers) {
+        const workerId = singleProcess && storedWorkerId === 1 ? 0 : storedWorkerId;
+        const workerPorts = workerId === 0
+            ? [basePort]
+            : [basePort + workerId, basePort + workerId - 1];
+        for (const port of workerPorts) expectedPorts.add(port);
+        const pid = Number(worker.pid);
+        if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+            activeWorkers.push({ pid, workerId });
+        }
+    }
+
+    for (const { pid, workerId } of new Map(activeWorkers.map(worker => [worker.pid, worker])).values()) {
+        await stopPreviousWorker(pid, workerId);
+    }
+
+    for (const port of expectedPorts) {
+        if (!await portAvailable(port)) {
+            throw new Error(`Worker port ${port} is still occupied after previous workers stopped.`);
+        }
+    }
 }
 
 /** Give process-owned services a bounded cleanup window before this process exits. */
@@ -878,6 +959,7 @@ export async function init(serverInstance) {
             !Array.isArray(response.object)) {
             throw new Error('Unable to read the saved server deployment.');
         }
+        await reclaimWorkerPorts(server, response.object[0]);
         const initialWorkerStates = server.workers.initialState(response.object[0]);
         const workerResponse = await server.db.execute(getServerObject(initialWorkerStates));
         if (workerResponse?.error?.length || (workerResponse?.error && !Array.isArray(workerResponse.error)))
