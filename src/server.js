@@ -385,13 +385,22 @@ async function executeState(payload = {}, options = {}) {
  * @returns {Object} Database payload object
  */
 export function getServerObject(data = {}) {
+    const object = { uuid: server.id };
+    for (const [key, value] of Object.entries(data)) {
+        if ((key === 'primary' || /^worker\d+$/.test(key)) &&
+            value && typeof value === 'object' && !Array.isArray(value)) {
+            for (const [field, fieldValue] of Object.entries(value)) {
+                object[`$set.${key}.${field}`] = fieldValue;
+            }
+        } else {
+            object[key] = value;
+        }
+    }
+
     return {
         execute: 'db.object.update',
         array: 'servers',
-        object: {
-            ...data,
-            uuid: server.id
-        },
+        object,
         upsert: true,
         organizationId: server.organizationId,
         host: server.host
